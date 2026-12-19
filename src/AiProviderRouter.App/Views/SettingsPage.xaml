@@ -1,0 +1,223 @@
+<Page
+    x:Class="AiProviderRouter.App.Views.SettingsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Background="Transparent">
+
+    <ScrollViewer>
+        <StackPanel Padding="32,22,32,34" Spacing="18">
+            <StackPanel>
+                <TextBlock Text="Settings" Style="{StaticResource PageTitleStyle}" />
+                <TextBlock
+                    Text="Endpoint, header injection, startup behavior and local storage"
+                    Style="{StaticResource PageSubtitleStyle}"
+                    Margin="0,4,0,0" />
+            </StackPanel>
+
+            <!-- Local endpoint -->
+            <Border Style="{StaticResource CardStyle}">
+                <StackPanel Spacing="16">
+                    <StackPanel Spacing="3">
+                        <TextBlock Text="Local endpoint" Style="{StaticResource SectionTitleStyle}" />
+                        <TextBlock Text="The router only listens on 127.0.0.1 (never on your network)." Style="{StaticResource SectionSubtitleStyle}" />
+                    </StackPanel>
+
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Spacing="3" VerticalAlignment="Center">
+                            <TextBlock Text="Listen port" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource PrimaryTextBrush}" />
+                            <TextBlock
+                                Text="Changing the port while the router is running restarts it. If you already pointed Visual Studio at the router, re-apply the URL on the Visual Studio setup page."
+                                Style="{StaticResource SectionSubtitleStyle}"
+                                MaxWidth="600"
+                                HorizontalAlignment="Left" />
+                        </StackPanel>
+                        <NumberBox
+                            x:Name="PortBox"
+                            Grid.Column="1"
+                            Width="140"
+                            Minimum="1024"
+                            Maximum="65535"
+                            SmallChange="1"
+                            LargeChange="100"
+                            SpinButtonPlacementMode="Compact"
+                            VerticalAlignment="Center" />
+                    </Grid>
+
+                    <Border Height="1" Background="{ThemeResource DividerBrush}" />
+
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Spacing="3">
+                            <TextBlock Text="Start router when the app launches" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource PrimaryTextBrush}" />
+                            <TextBlock Text="When off, the app starts with the endpoint stopped and waits for you to start it." Style="{StaticResource SectionSubtitleStyle}" />
+                        </StackPanel>
+                        <ToggleSwitch
+                            x:Name="StartOnLaunchToggle"
+                            Grid.Column="1"
+                            OnContent="On"
+                            OffContent="Off"
+                            VerticalAlignment="Center" />
+                    </Grid>
+
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Spacing="3">
+                            <TextBlock Text="Start automatically when I sign in to Windows" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource PrimaryTextBrush}" />
+                            <TextBlock Text="Adds AiProvider Router to your user sign-in items and starts it minimised in the tray (no elevation needed)." Style="{StaticResource SectionSubtitleStyle}" />
+                        </StackPanel>
+                        <ToggleSwitch
+                            x:Name="StartWithWindowsToggle"
+                            Grid.Column="1"
+                            OnContent="On"
+                            OffContent="Off"
+                            VerticalAlignment="Center" />
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <!-- Header injection -->
+            <Border Style="{StaticResource CardStyle}">
+                <StackPanel Spacing="16">
+                    <StackPanel Spacing="3">
+                        <TextBlock Text="Header injection" Style="{StaticResource SectionTitleStyle}" />
+                        <TextBlock Text="What the router adds or replaces on the way to the upstream provider." Style="{StaticResource SectionSubtitleStyle}" />
+                    </StackPanel>
+
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Spacing="3">
+                            <TextBlock Text="Inject x-opencode-session" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource PrimaryTextBrush}" />
+                            <TextBlock
+                                Text="Preserves an existing x-opencode-session value. Otherwise derives a stable ses_… id from the first user message, prompt_cache_key, metadata or Responses chaining, so OpenCode Go stops returning 400 MissingSessionID."
+                                Style="{StaticResource SectionSubtitleStyle}"
+                                MaxWidth="680"
+                                HorizontalAlignment="Left" />
+                        </StackPanel>
+                        <ToggleSwitch
+                            x:Name="SessionToggle"
+                            Grid.Column="1"
+                            OnContent="On"
+                            OffContent="Off"
+                            VerticalAlignment="Center" />
+                    </Grid>
+
+                    <Border Height="1" Background="{ThemeResource DividerBrush}" />
+
+                    <StackPanel Spacing="10">
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Spacing="3">
+                                <TextBlock Text="Override User-Agent" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource PrimaryTextBrush}" />
+                                <TextBlock
+                                    Text="OpenCode Go asks clients to identify themselves with their own user agent instead of a generic SDK name. When off, the client's value is forwarded (or this value is used if the client sent none)."
+                                    Style="{StaticResource SectionSubtitleStyle}"
+                                    MaxWidth="680"
+                                    HorizontalAlignment="Left" />
+                            </StackPanel>
+                            <ToggleSwitch
+                                x:Name="UserAgentToggle"
+                                Grid.Column="1"
+                                OnContent="On"
+                                OffContent="Off"
+                                VerticalAlignment="Center"
+                                Toggled="UserAgentToggle_Toggled" />
+                        </Grid>
+                        <TextBox
+                            x:Name="UserAgentBox"
+                            Header="User-Agent value"
+                            PlaceholderText="AiProviderRouter/1.0 (Visual Studio Copilot)"
+                            MaxLength="200"
+                            HorizontalAlignment="Left"
+                            Width="460" />
+                    </StackPanel>
+
+                    <Border Height="1" Background="{ThemeResource DividerBrush}" />
+
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Spacing="3">
+                            <TextBlock Text="Request token usage on streaming calls" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource PrimaryTextBrush}" />
+                            <TextBlock
+                                Text="Adds stream_options.include_usage=true to streaming Chat Completions requests that don't set it, so the upstream reports input, output and cached tokens in the final chunk. Turn this off if a custom provider rejects stream_options."
+                                Style="{StaticResource SectionSubtitleStyle}"
+                                MaxWidth="680"
+                                HorizontalAlignment="Left" />
+                        </StackPanel>
+                        <ToggleSwitch
+                            x:Name="StreamUsageToggle"
+                            Grid.Column="1"
+                            OnContent="On"
+                            OffContent="Off"
+                            VerticalAlignment="Center" />
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <!-- Storage -->
+            <Border Style="{StaticResource CardStyle}">
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Border Width="38" Height="38" CornerRadius="11" Background="{ThemeResource NeutralSoftBrush}" VerticalAlignment="Top">
+                        <FontIcon Glyph="&#xE8B7;" FontSize="18" Foreground="{ThemeResource SecondaryTextBrush}" />
+                    </Border>
+                    <StackPanel Grid.Column="1" Spacing="4">
+                        <TextBlock Text="Data folder" Style="{StaticResource SectionTitleStyle}" FontSize="15" />
+                        <TextBlock x:Name="DataFolderText" Text="C:\Users\You\AppData\Local\AiProviderRouter" FontFamily="Consolas" FontSize="12" Foreground="{ThemeResource SecondaryTextBrush}" IsTextSelectionEnabled="True" TextWrapping="Wrap" />
+                        <TextBlock
+                            Text="settings.json, metrics.json, logs and Visual Studio backups live here. Stored API keys are encrypted with Windows DPAPI for your account and never written in plain text."
+                            Style="{StaticResource SectionSubtitleStyle}"
+                            MaxWidth="680"
+                            HorizontalAlignment="Left" />
+                    </StackPanel>
+                    <Button Grid.Column="2" Click="OpenDataFolder_Click" AutomationProperties.Name="Open data folder" CornerRadius="8" Padding="12,8" VerticalAlignment="Top">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon Glyph="&#xE838;" FontSize="14" />
+                            <TextBlock Text="Open folder" FontSize="12.5" />
+                        </StackPanel>
+                    </Button>
+                </Grid>
+            </Border>
+
+            <!-- Save bar -->
+            <StackPanel Orientation="Horizontal" Spacing="10">
+                <Button
+                    x:Name="SaveButton"
+                    Click="Save_Click"
+                    AutomationProperties.Name="Save settings"
+                    CornerRadius="8"
+                    Padding="18,9"
+                    Style="{StaticResource AccentButtonStyle}">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE74E;" FontSize="13" />
+                        <TextBlock Text="Save changes" FontSize="13" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="DiscardButton" Click="Discard_Click" CornerRadius="8" Padding="14,9" Content="Discard" FontSize="13" />
+                <TextBlock x:Name="SaveStatusText" VerticalAlignment="Center" FontSize="12.5" Foreground="{ThemeResource SecondaryTextBrush}" />
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</Page>

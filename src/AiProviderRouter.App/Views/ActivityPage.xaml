@@ -1,0 +1,230 @@
+<Page
+    x:Class="AiProviderRouter.App.Views.ActivityPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:vm="using:AiProviderRouter.App.ViewModels"
+    Background="Transparent">
+
+    <Page.Resources>
+        <DataTemplate x:Key="ActivityRowTemplate" x:DataType="vm:RequestRowViewModel">
+            <Grid ColumnSpacing="10" Padding="2,0" Height="46">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="66" />
+                    <ColumnDefinition Width="100" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="136" />
+                    <ColumnDefinition Width="72" />
+                    <ColumnDefinition Width="64" />
+                    <ColumnDefinition Width="58" />
+                    <ColumnDefinition Width="132" />
+                </Grid.ColumnDefinitions>
+
+                <TextBlock
+                    Text="{x:Bind TimeText}"
+                    FontFamily="Consolas"
+                    FontSize="12"
+                    Foreground="{ThemeResource SecondaryTextBrush}"
+                    VerticalAlignment="Center"
+                    ToolTipService.ToolTip="{x:Bind FullTimeText}" />
+                <TextBlock
+                    Grid.Column="1"
+                    Text="{x:Bind ProviderText}"
+                    FontSize="12.5"
+                    Foreground="{ThemeResource SecondaryTextBrush}"
+                    TextTrimming="CharacterEllipsis"
+                    VerticalAlignment="Center" />
+                <TextBlock
+                    Grid.Column="2"
+                    Text="{x:Bind ModelText}"
+                    FontSize="13"
+                    FontWeight="SemiBold"
+                    Foreground="{ThemeResource PrimaryTextBrush}"
+                    TextTrimming="CharacterEllipsis"
+                    VerticalAlignment="Center" />
+                <TextBlock
+                    Grid.Column="3"
+                    Text="{x:Bind EndpointText}"
+                    FontFamily="Consolas"
+                    FontSize="11.5"
+                    Foreground="{ThemeResource SecondaryTextBrush}"
+                    TextTrimming="CharacterEllipsis"
+                    VerticalAlignment="Center" />
+                <Border
+                    Grid.Column="4"
+                    HorizontalAlignment="Left"
+                    VerticalAlignment="Center"
+                    CornerRadius="999"
+                    Padding="8,3"
+                    Background="{x:Bind StatusBackground}">
+                    <TextBlock
+                        Text="{x:Bind StatusText}"
+                        FontSize="11"
+                        FontWeight="SemiBold"
+                        Foreground="{x:Bind StatusForeground}" />
+                </Border>
+                <TextBlock
+                    Grid.Column="5"
+                    Text="{x:Bind LatencyText}"
+                    FontSize="12"
+                    Foreground="{ThemeResource SecondaryTextBrush}"
+                    VerticalAlignment="Center" />
+                <TextBlock
+                    Grid.Column="6"
+                    Text="{x:Bind TokensText}"
+                    FontSize="12"
+                    Foreground="{ThemeResource SecondaryTextBrush}"
+                    VerticalAlignment="Center"
+                    ToolTipService.ToolTip="{x:Bind TokensFullText}" />
+                <StackPanel Grid.Column="7" VerticalAlignment="Center" Spacing="2" ToolTipService.ToolTip="{x:Bind SessionFull}">
+                    <TextBlock
+                        Text="{x:Bind SessionShort}"
+                        FontFamily="Consolas"
+                        FontSize="11.5"
+                        Foreground="{ThemeResource SecondaryTextBrush}"
+                        TextTrimming="CharacterEllipsis" />
+                    <Border
+                        HorizontalAlignment="Left"
+                        CornerRadius="999"
+                        Padding="6,1"
+                        Background="{x:Bind SessionBadgeBackground}">
+                        <TextBlock
+                            Text="{x:Bind SessionBadgeText}"
+                            FontSize="10"
+                            FontWeight="SemiBold"
+                            Foreground="{x:Bind SessionBadgeForeground}" />
+                    </Border>
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
+    </Page.Resources>
+
+    <Grid Padding="32,22,32,26" RowSpacing="14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <Grid>
+            <StackPanel>
+                <TextBlock Text="Activity" Style="{StaticResource PageTitleStyle}" />
+                <TextBlock
+                    Text="Every call the router has ushered through, newest first"
+                    Style="{StaticResource PageSubtitleStyle}"
+                    Margin="0,4,0,0" />
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <Button x:Name="ExportButton" Click="Export_Click" AutomationProperties.Name="Export CSV" CornerRadius="8" Padding="12,9">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE896;" FontSize="14" />
+                        <TextBlock Text="Export CSV" FontSize="13" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="ClearButton" Click="Clear_Click" AutomationProperties.Name="Clear log" CornerRadius="8" Padding="12,9">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE74D;" FontSize="13" />
+                        <TextBlock Text="Clear log" FontSize="13" />
+                    </StackPanel>
+                </Button>
+            </StackPanel>
+        </Grid>
+
+        <!-- Filters -->
+        <Border Grid.Row="1" Style="{StaticResource CardStyle}" Padding="12" Background="{ThemeResource CardBackgroundSubtleBrush}">
+            <Grid ColumnSpacing="10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <AutoSuggestBox
+                    x:Name="SearchBox"
+                    PlaceholderText="Search model, session, provider or endpoint…"
+                    VerticalAlignment="Center"
+                    MaxWidth="460"
+                    HorizontalAlignment="Left" />
+                <ComboBox
+                    x:Name="OutcomeFilter"
+                    Grid.Column="2"
+                    Width="160"
+                    VerticalAlignment="Center"
+                    SelectionChanged="Filter_Changed">
+                    <ComboBoxItem Content="All outcomes" Tag="all" />
+                    <ComboBoxItem Content="Success only" Tag="success" />
+                    <ComboBoxItem Content="Errors only" Tag="errors" />
+                    <ComboBoxItem Content="Canceled" Tag="canceled" />
+                </ComboBox>
+            </Grid>
+        </Border>
+
+        <!-- Log card -->
+        <Border Grid.Row="2" Style="{StaticResource CardStyle}" Padding="0">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <Grid Margin="20,16,20,0">
+                    <TextBlock Text="Request log" Style="{StaticResource SectionTitleStyle}" />
+                    <TextBlock x:Name="CountText" Text="No requests yet" FontSize="12.5" Foreground="{ThemeResource SecondaryTextBrush}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                </Grid>
+
+                <Grid Grid.Row="1" Margin="20,14,20,8" ColumnSpacing="10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="66" />
+                        <ColumnDefinition Width="100" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="136" />
+                        <ColumnDefinition Width="72" />
+                        <ColumnDefinition Width="64" />
+                        <ColumnDefinition Width="58" />
+                        <ColumnDefinition Width="132" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="TIME" Style="{StaticResource ColumnHeaderStyle}" />
+                    <TextBlock Grid.Column="1" Text="PROVIDER" Style="{StaticResource ColumnHeaderStyle}" />
+                    <TextBlock Grid.Column="2" Text="MODEL" Style="{StaticResource ColumnHeaderStyle}" />
+                    <TextBlock Grid.Column="3" Text="ENDPOINT" Style="{StaticResource ColumnHeaderStyle}" />
+                    <TextBlock Grid.Column="4" Text="STATUS" Style="{StaticResource ColumnHeaderStyle}" />
+                    <TextBlock Grid.Column="5" Text="LATENCY" Style="{StaticResource ColumnHeaderStyle}" />
+                    <TextBlock Grid.Column="6" Text="TOKENS" Style="{StaticResource ColumnHeaderStyle}" />
+                    <TextBlock Grid.Column="7" Text="SESSION" Style="{StaticResource ColumnHeaderStyle}" />
+                </Grid>
+
+                <ListView
+                    x:Name="ActivityList"
+                    Grid.Row="2"
+                    Margin="0,0,0,8"
+                    SelectionMode="None"
+                    IsItemClickEnabled="True"
+                    ItemClick="ActivityList_ItemClick"
+                    ItemTemplate="{StaticResource ActivityRowTemplate}"
+                    Background="Transparent"
+                    ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                    <ListView.ItemContainerStyle>
+                        <Style TargetType="ListViewItem">
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                            <Setter Property="Padding" Value="18,0" />
+                            <Setter Property="Margin" Value="4,1" />
+                            <Setter Property="MinHeight" Value="48" />
+                            <Setter Property="CornerRadius" Value="8" />
+                        </Style>
+                    </ListView.ItemContainerStyle>
+                </ListView>
+
+                <TextBlock
+                    x:Name="EmptyText"
+                    Grid.Row="2"
+                    Text="No requests yet. Activity appears here as soon as a client calls the local endpoint."
+                    Style="{StaticResource BodySecondaryStyle}"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    TextAlignment="Center"
+                    MaxWidth="420"
+                    Margin="24,24,24,48" />
+            </Grid>
+        </Border>
+    </Grid>
+</Page>

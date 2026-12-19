@@ -1,0 +1,28 @@
+# Build output
+bin/
+obj/
+publish/
+artifacts/
+
+# Visual Studio / Rider / VS Code
+.vs/
+.idea/
+.vscode/
+*.user
+*.suo
+*.userprefs
+
+# Test output
+TestResults/
+coverage/
+*.trx
+*.coverage
+*.coveragexml
+
+# Logs and local state
+*.log
+logs/
+
+# OS files
+Thumbs.db
+.DS_Store

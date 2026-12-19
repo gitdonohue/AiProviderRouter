@@ -1,0 +1,124 @@
+using System.Text.Json;
+using AiProviderRouter.Core.Configuration;
+using AiProviderRouter.Core.Models;
+
+namespace AiProviderRouter.Tests;
+
+public class SettingsAndProtectionTests
+{
+    [Fact]
+    public void Defaults_contain_builtin_opencode_go_provider()
+    {
+        using var temp = new TempDirectory();
+        var store = new SettingsStore(temp.Path);
+        var settings = store.Current;
+
+        Assert.Equal(8787, settings.Port);
+        Assert.Equal("opencode-go", settings.ActiveProviderId);
+        var provider = settings.GetActiveProvider();
+        Assert.Equal("OpenCode Go", provider.Name);
+        Assert.Equal("https://opencode.ai/inference/go/openai/v1", provider.BaseUrl);
+        Assert.True(provider.IsBuiltIn);
+        Assert.True(settings.InjectSessionHeader);
+        Assert.True(settings.OverrideUserAgent);
+        Assert.Equal(RouterSettings.DefaultUserAgent, settings.UserAgent);
+        Assert.True(File.Exists(store.FilePath));
+    }
+
+    [Fact]
+    public void Save_roundtrips_and_readers_get_detached_clones()
+    {
+        using var temp = new TempDirectory();
+        var store = new SettingsStore(temp.Path);
+        var edited = store.Current;
+        edited.Port = 9111;
+        edited.UserAgent = "MyAgent/2.0";
+        edited.Providers[0].BaseUrl = "https://opencode.ai/inference/go/";
+        edited.Providers.Add(new ProviderProfile
+        {
+            Id = "openrouter",
+            Name = "OpenRouter",
+            BaseUrl = "https://openrouter.ai/api/v1/",
+            Description = "Gateway",
+        });
+        edited.ActiveProviderId = "openrouter";
+
+        store.Save(edited);
+
+        var loaded = new SettingsStore(temp.Path).Current;
+        Assert.Equal(9111, loaded.Port);
+        Assert.Equal("MyAgent/2.0", loaded.UserAgent);
+        Assert.Equal("openrouter", loaded.ActiveProviderId);
+        Assert.Equal("https://opencode.ai/inference/go/openai/v1", loaded.Providers[0].BaseUrl);
+        Assert.Equal("https://openrouter.ai/api/v1", loaded.Providers[1].BaseUrl);
+
+        var snapshot = store.Current;
+        snapshot.Port = 1234;
+        snapshot.Providers.Clear();
+        Assert.Equal(9111, store.Current.Port);
+        Assert.Equal(2, store.Current.Providers.Count);
+    }
+
+    [Fact]
+    public void Url_normalization_handles_opencode_gateway_urls_and_rejects_bad_input()
+    {
+        Assert.Equal("https://opencode.ai/inference/go/openai/v1", ProviderUrlHelper.NormalizeBaseUrl("https://opencode.ai/inference/go"));
+        Assert.Equal("https://opencode.ai/inference/go/openai/v1", ProviderUrlHelper.NormalizeBaseUrl("https://opencode.ai/inference/go/"));
+        Assert.Equal("https://opencode.ai/inference/openai/v1", ProviderUrlHelper.NormalizeBaseUrl("https://opencode.ai/inference"));
+        Assert.Equal("http://127.0.0.1:11434/v1", ProviderUrlHelper.NormalizeBaseUrl(" http://127.0.0.1:11434/v1/ "));
+
+        Assert.Throws<FormatException>(() => ProviderUrlHelper.NormalizeBaseUrl("not a url"));
+        Assert.Throws<FormatException>(() => ProviderUrlHelper.NormalizeBaseUrl("ftp://example.com/v1"));
+        Assert.Throws<FormatException>(() => ProviderUrlHelper.NormalizeBaseUrl("https://user:pass@example.com/v1"));
+        Assert.Throws<FormatException>(() => ProviderUrlHelper.NormalizeBaseUrl(" "));
+    }
+
+    [Fact]
+    public void Validation_rejects_missing_builtin_bad_port_and_duplicates()
+    {
+        var settings = RouterSettings.CreateDefault();
+        settings.Port = 80;
+        Assert.Throws<ArgumentException>(() => SettingsStore.PrepareForSave(settings));
+
+        settings = RouterSettings.CreateDefault();
+        settings.Providers.Clear();
+        Assert.Throws<ArgumentException>(() => SettingsStore.PrepareForSave(settings));
+
+        settings = RouterSettings.CreateDefault();
+        settings.Providers.Add(new ProviderProfile { Id = "dup", Name = "Dup", BaseUrl = "https://example.com/v1" });
+        settings.Providers.Add(new ProviderProfile { Id = "dup", Name = "Dup2", BaseUrl = "https://example.com/v1" });
+        Assert.Throws<ArgumentException>(() => SettingsStore.PrepareForSave(settings));
+
+        settings = RouterSettings.CreateDefault();
+        settings.Providers.Add(new ProviderProfile { Id = "other", Name = "OpenCode Go", BaseUrl = "https://example.com/v1" });
+        Assert.Throws<ArgumentException>(() => SettingsStore.PrepareForSave(settings));
+    }
+
+    [Fact]
+    public void Corrupt_settings_are_backed_up_and_defaults_restored()
+    {
+        using var temp = new TempDirectory();
+        var path = Path.Combine(temp.Path, "settings.json");
+        File.WriteAllText(path, "{not valid json");
+
+        var store = new SettingsStore(temp.Path);
+
+        Assert.NotNull(store.LoadWarning);
+        Assert.Equal(RouterSettings.BuiltInOpenCodeGoId, store.Current.ActiveProviderId);
+        Assert.Contains(Directory.GetFiles(temp.Path), f => f.Contains(".corrupt-"));
+    }
+
+    [Fact]
+    public void Dpapi_roundtrip_works_and_ciphertext_does_not_contain_plaintext()
+    {
+        const string secret = "oc_sk_test_secret_key_12345";
+        var encrypted = ApiKeyProtector.Protect(secret);
+
+        Assert.NotEqual(secret, encrypted);
+        Assert.DoesNotContain("secret_key", encrypted);
+        Assert.Equal(secret, ApiKeyProtector.Unprotect(encrypted));
+        Assert.Equal(string.Empty, ApiKeyProtector.Protect(string.Empty));
+        Assert.Equal(string.Empty, ApiKeyProtector.Unprotect(string.Empty));
+        Assert.ThrowsAny<Exception>(() => ApiKeyProtector.Unprotect("not-base64!!"));
+    }
+}

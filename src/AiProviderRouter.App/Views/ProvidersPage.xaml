@@ -1,0 +1,105 @@
+<Page
+    x:Class="AiProviderRouter.App.Views.ProvidersPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Background="Transparent">
+
+    <ScrollViewer>
+        <StackPanel Padding="32,22,32,32" Spacing="18">
+            <Grid>
+                <StackPanel>
+                    <TextBlock Text="Providers" Style="{StaticResource PageTitleStyle}" />
+                    <TextBlock
+                        Text="Choose which upstream the local endpoint routes to. Your clients keep using the same local URL."
+                        Style="{StaticResource PageSubtitleStyle}"
+                        Margin="0,4,0,0" />
+                </StackPanel>
+                <Button
+                    Click="AddProvider_Click"
+                    AutomationProperties.Name="Add provider"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Center"
+                    CornerRadius="8"
+                    Padding="14,9"
+                    Style="{StaticResource AccentButtonStyle}">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE710;" FontSize="13" />
+                        <TextBlock Text="Add provider" FontSize="13" />
+                    </StackPanel>
+                </Button>
+            </Grid>
+
+            <!-- Active route hero -->
+            <Border
+                Style="{StaticResource CardStyle}"
+                Background="{ThemeResource HeroGradientBrush}"
+                BorderBrush="{ThemeResource AccentBorderBrush}">
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <Border
+                        Width="52"
+                        Height="52"
+                        CornerRadius="14"
+                        Background="{ThemeResource AccentSoftBrush}"
+                        VerticalAlignment="Top">
+                        <FontIcon Glyph="&#xE774;" FontSize="24" Foreground="{ThemeResource AccentBrush}" />
+                    </Border>
+
+                    <StackPanel Grid.Column="1" Spacing="5">
+                        <TextBlock Text="ACTIVE ROUTE" Style="{StaticResource KpiLabelStyle}" Foreground="{ThemeResource AccentBrush}" />
+                        <TextBlock x:Name="ActiveNameText" Text="OpenCode Go" FontSize="22" FontWeight="SemiBold" Foreground="{ThemeResource PrimaryTextBrush}" />
+                        <TextBlock x:Name="ActiveUrlText" Text="https://opencode.ai/inference/go/openai/v1" FontFamily="Consolas" FontSize="12.5" Foreground="{ThemeResource SecondaryTextBrush}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                        <TextBlock x:Name="ActiveDescriptionText" Text="OpenCode Go subscription endpoint (OpenAI-compatible)." Style="{StaticResource SectionSubtitleStyle}" Margin="0,2,0,0" />
+                        <StackPanel Orientation="Horizontal" Spacing="7" Margin="0,4,0,0">
+                            <FontIcon x:Name="ActiveKeyIcon" Glyph="&#xE72E;" FontSize="12" Foreground="{ThemeResource SecondaryTextBrush}" VerticalAlignment="Center" />
+                            <TextBlock x:Name="ActiveKeyModeText" Text="Forwarding the client's Authorization header" FontSize="12" Foreground="{ThemeResource SecondaryTextBrush}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="2" Spacing="8" VerticalAlignment="Top" HorizontalAlignment="Right">
+                        <Border CornerRadius="999" Padding="10,4" Background="{ThemeResource SuccessSoftBrush}" HorizontalAlignment="Right">
+                            <TextBlock Text="RECEIVING TRAFFIC" FontSize="10.5" FontWeight="SemiBold" CharacterSpacing="40" Foreground="{ThemeResource SuccessBrush}" />
+                        </Border>
+                        <Button
+                            Click="CopyActiveEndpoint_Click"
+                            AutomationProperties.Name="Copy endpoint"
+                            CornerRadius="8"
+                            Padding="12,8"
+                            HorizontalAlignment="Right">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE8C8;" FontSize="13" />
+                                <TextBlock Text="Copy endpoint" FontSize="12.5" />
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <StackPanel x:Name="ProviderList" Spacing="12" />
+
+            <Border Style="{StaticResource CardStyle}" Background="{ThemeResource CardBackgroundSubtleBrush}">
+                <Grid ColumnSpacing="14">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Border Width="34" Height="34" CornerRadius="10" Background="{ThemeResource NeutralSoftBrush}" VerticalAlignment="Top">
+                        <FontIcon Glyph="&#xE946;" FontSize="16" Foreground="{ThemeResource SecondaryTextBrush}" />
+                    </Border>
+                    <StackPanel Grid.Column="1" Spacing="4">
+                        <TextBlock Text="Two ways to pick a provider" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource PrimaryTextBrush}" />
+                        <TextBlock
+                            Text="The active provider answers /v1/... on your local endpoint. You can also address any provider directly with /p/{provider-id}/v1/... — for example for a separate client that should always use another upstream."
+                            Style="{StaticResource SectionSubtitleStyle}" />
+                        <TextBlock x:Name="ActiveEndpointText" Text="http://127.0.0.1:8787/v1" FontFamily="Consolas" FontSize="12" Foreground="{ThemeResource AccentBrush}" IsTextSelectionEnabled="True" Margin="0,4,0,0" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</Page>

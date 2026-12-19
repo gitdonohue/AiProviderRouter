@@ -1,0 +1,197 @@
+namespace AiProviderRouter.Core.Models;
+
+/// <summary>One upstream that the local endpoint can route to.</summary>
+public sealed class ProviderProfile
+{
+    public string Id { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string BaseUrl { get; set; } = string.Empty;
+    public string Description { get; set; } = string.Empty;
+    public bool IsBuiltIn { get; set; }
+
+    /// <summary>When true the router replaces the client's Authorization header with its own stored key.</summary>
+    public bool UseStoredApiKey { get; set; }
+
+    /// <summary>DPAPI-protected API key (base64). Never plaintext.</summary>
+    public string ProtectedApiKey { get; set; } = string.Empty;
+
+    public ProviderProfile Clone() => new()
+    {
+        Id = Id,
+        Name = Name,
+        BaseUrl = BaseUrl,
+        Description = Description,
+        IsBuiltIn = IsBuiltIn,
+        UseStoredApiKey = UseStoredApiKey,
+        ProtectedApiKey = ProtectedApiKey,
+    };
+}
+
+/// <summary>All user-configurable router behavior.</summary>
+public sealed class RouterSettings
+{
+    public const int CurrentSchemaVersion = 1;
+    public const string BuiltInOpenCodeGoId = "opencode-go";
+    public const string BuiltInOpenCodeGoBaseUrl = "https://opencode.ai/inference/go/openai/v1";
+    public const string DefaultUserAgent = "AiProviderRouter/1.0 (Visual Studio Copilot)";
+
+    public int SchemaVersion { get; set; } = CurrentSchemaVersion;
+    public int Port { get; set; } = 8787;
+    public string ActiveProviderId { get; set; } = BuiltInOpenCodeGoId;
+    public List<ProviderProfile> Providers { get; set; } = new();
+
+    public bool InjectSessionHeader { get; set; } = true;
+    public bool OverrideUserAgent { get; set; } = true;
+    public string UserAgent { get; set; } = DefaultUserAgent;
+    public bool InjectStreamUsageOption { get; set; } = true;
+
+    public bool StartRouterOnLaunch { get; set; } = true;
+    public bool StartWithWindows { get; set; }
+
+    public static RouterSettings CreateDefault() => new()
+    {
+        Providers = new List<ProviderProfile>
+        {
+            new()
+            {
+                Id = BuiltInOpenCodeGoId,
+                Name = "OpenCode Go",
+                BaseUrl = BuiltInOpenCodeGoBaseUrl,
+                Description = "OpenCode Go subscription endpoint (OpenAI-compatible).",
+                IsBuiltIn = true,
+            },
+        },
+        ActiveProviderId = BuiltInOpenCodeGoId,
+    };
+
+    public ProviderProfile? FindProvider(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            return null;
+        }
+
+        return Providers.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase));
+    }
+
+    public ProviderProfile GetActiveProvider()
+    {
+        var active = FindProvider(ActiveProviderId);
+        if (active is not null)
+        {
+            return active;
+        }
+
+        if (Providers.Count == 0)
+        {
+            var builtIn = CreateDefault().Providers[0];
+            Providers.Add(builtIn);
+            return builtIn;
+        }
+
+        return Providers[0];
+    }
+
+    public RouterSettings Clone() => new()
+    {
+        SchemaVersion = SchemaVersion,
+        Port = Port,
+        ActiveProviderId = ActiveProviderId,
+        Providers = Providers.Select(p => p.Clone()).ToList(),
+        InjectSessionHeader = InjectSessionHeader,
+        OverrideUserAgent = OverrideUserAgent,
+        UserAgent = UserAgent,
+        InjectStreamUsageOption = InjectStreamUsageOption,
+        StartRouterOnLaunch = StartRouterOnLaunch,
+        StartWithWindows = StartWithWindows,
+    };
+}
+
+public sealed record ProviderPreset(string Key, string Name, string BaseUrl, string Description);
+
+/// <summary>Known providers offered when adding a new route.</summary>
+public static class ProviderPresets
+{
+    public static IReadOnlyList<ProviderPreset> All { get; } = new List<ProviderPreset>
+    {
+        new("opencode-go", "OpenCode Go", RouterSettings.BuiltInOpenCodeGoBaseUrl, "OpenCode Go subscription endpoint (OpenAI-compatible)."),
+        new("opencode-payg", "OpenCode (pay-as-you-go)", "https://opencode.ai/inference/openai/v1", "OpenCode Console pay-as-you-go endpoint (OpenAI-compatible)."),
+        new("openai", "OpenAI", "https://api.openai.com/v1", "OpenAI platform API."),
+        new("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", "OpenRouter's OpenAI-compatible gateway."),
+        new("ollama", "Ollama (local)", "http://127.0.0.1:11434/v1", "Local models served by Ollama."),
+        new("custom", "Custom OpenAI-compatible", string.Empty, "Any service exposing an OpenAI-compatible /v1 surface."),
+    };
+}
+
+public static class ProviderUrlHelper
+{
+    /// <summary>
+    /// Validates and normalizes a provider base URL. For OpenCode hosts, a bare gateway URL is
+    /// expanded to its OpenAI-compatible surface so pasting the URL from the docs just works.
+    /// </summary>
+    public static string NormalizeBaseUrl(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            throw new FormatException("Base URL is required.");
+        }
+
+        var text = raw.Trim();
+        if (!Uri.TryCreate(text, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) ||
+            string.IsNullOrEmpty(uri.Host))
+        {
+            throw new FormatException("Enter an absolute http:// or https:// URL.");
+        }
+
+        if (!string.IsNullOrEmpty(uri.UserInfo))
+        {
+            throw new FormatException("Base URL must not contain credentials.");
+        }
+
+        var builder = new UriBuilder(uri) { Query = string.Empty, Fragment = string.Empty };
+        var path = builder.Path.TrimEnd('/');
+
+        var isOpenCodeHost = uri.Host.Equals("opencode.ai", StringComparison.OrdinalIgnoreCase)
+            || uri.Host.Equals("www.opencode.ai", StringComparison.OrdinalIgnoreCase);
+        if (isOpenCodeHost)
+        {
+            if (path.Equals("/inference/go", StringComparison.OrdinalIgnoreCase) ||
+                path.Equals("/zen/go", StringComparison.OrdinalIgnoreCase) ||
+                path.Equals("/inference", StringComparison.OrdinalIgnoreCase))
+            {
+                path += "/openai/v1";
+            }
+        }
+
+        builder.Path = path;
+        return builder.Uri.GetLeftPart(UriPartial.Path).TrimEnd('/');
+    }
+
+    public static string Slugify(string name)
+    {
+        var builder = new System.Text.StringBuilder();
+        var lastDash = false;
+        foreach (var ch in (name ?? string.Empty).Trim().ToLowerInvariant())
+        {
+            if (char.IsLetterOrDigit(ch) && ch < 128)
+            {
+                builder.Append(ch);
+                lastDash = false;
+            }
+            else if (!lastDash && builder.Length > 0)
+            {
+                builder.Append('-');
+                lastDash = true;
+            }
+        }
+
+        var slug = builder.ToString().Trim('-');
+        if (slug.Length > 40)
+        {
+            slug = slug[..40].Trim('-');
+        }
+
+        return slug.Length == 0 ? "provider" : slug;
+    }
+}
