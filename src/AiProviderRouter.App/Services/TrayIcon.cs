@@ -11,7 +11,7 @@ public sealed class TrayIcon : IDisposable
 {
     private const uint WmNull = 0x0000;
     private const uint WmContextMenu = 0x007B;
-    private const uint WmLButtonDblClk = 0x0203;
+    private const uint WmLButtonUp = 0x0202;
     private const uint WmRButtonUp = 0x0205;
     private const uint WmTrayIcon = 0x8001; // WM_APP + 1
 
@@ -175,7 +175,7 @@ public sealed class TrayIcon : IDisposable
         _hiddenBalloonShown = true;
         ShowBalloon(
             "AiProvider Router is still running",
-            "Requests keep flowing through your local endpoint. Right-click the tray icon to reopen or exit.");
+            "Requests keep flowing through your local endpoint. Left-click the tray icon to reopen, or right-click for the menu.");
     }
 
     public void Dispose()
@@ -286,7 +286,7 @@ public sealed class TrayIcon : IDisposable
             {
                 ShowContextMenu();
             }
-            else if (mouseMessage == WmLButtonDblClk)
+            else if (mouseMessage == WmLButtonUp)
             {
                 ShowRequested?.Invoke();
             }

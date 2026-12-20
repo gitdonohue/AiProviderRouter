@@ -25,7 +25,7 @@ AiProvider Router ships sandboxed **WIT/WebAssembly plugins**: the Rust `opencod
 - **User-Agent and streaming usage are plugins** — the C# `Header injection` plugin owns the former Settings card: `Override User-Agent` + value (default `AiProviderRouter/1.0 (Visual Studio Copilot)`) and `Request token usage on streaming calls` (`stream_options.include_usage=true` for streaming Chat Completions unless already set). Existing settings migrate into the plugin automatically.
 - **Multiple providers, one endpoint** - manage provider profiles with presets for OpenCode Go, OpenCode pay-as-you-go, OpenAI, OpenRouter, Ollama and custom URLs. OpenCode Go starts as the default profile on first run but is not special: it can be edited or deleted like any other provider. Switch the active route with one click; every provider also gets a dedicated prefix `/p/{provider-id}/v1/...`.
 - **API key flexibility** - forward the key each client sends (default; Visual Studio already holds your OpenCode key) or store a per-provider key encrypted with Windows DPAPI that replaces the client's `Authorization` header.
-- **Tray icon** — closing the window hides it to the notification area; the router keeps serving. Tray menu: Open, Start/Stop router, Copy endpoint URL, Open data folder, Exit. Double-click reopens; launching the `.exe` again brings the running instance to the front.
+- **Tray icon** — closing the window hides it to the notification area; the router keeps serving. Left-click reopens the window; right-click opens the menu: Open, Start/Stop router, Copy endpoint URL, Open data folder, Exit. Launching the `.exe` again brings the running instance to the front.
 - **Observability** — live dashboard (requests, success rate, average latency and first-token latency, prompt/completion/cached tokens, sessions routed, 30-minute request-volume chart, top models, recent requests), an Activity log with filters, plugin invocation details and CSV export, and a **Developer mode** in Settings that reveals filterable/live plugin logs.
 - **Streaming aware** — SSE bytes are relayed and flushed chunk-by-chunk while plugins can transform chunks and the router watches events for usage. The bundled Header injection plugin optionally adds `stream_options.include_usage=true` to streaming Chat Completions requests (on by default) so token counts are reported.
 
@@ -152,7 +152,7 @@ Prompt and completion **content is never stored or logged** by the router. Metri
 ## Tray behavior and startup
 
 - Closing the window (X) hides it to the notification area; the router keeps running. The first close shows a tray balloon explaining this.
-- Double-click the tray icon to reopen the window; right-click for:
+- Left-click (or double-click) the tray icon to reopen the window; right-click for:
   - Open AiProvider Router
   - Router status line
   - Start router / Stop router
