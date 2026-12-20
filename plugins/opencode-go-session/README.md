@@ -1,9 +1,10 @@
 # OpenCode Go Visual Studio Adaptor plugin
 
-This is the bundled **`opencode-go-session`** plugin for AiProvider Router. It is a Rust-authored
-WebAssembly component that implements the shared plugin interface in
-[`wit/plugin-interface.wit`](../../wit/plugin-interface.wit), and it is also the reference example for a
-**Rust plugin with response hooks and state across a request**.
+This is the **`opencode-go-session`** plugin for AiProvider Router, distributed through the default
+GitHub OCI plugin catalog (`ghcr.io/gitdonohue/aiproviderrouter/plugins`, tag `catalog`) rather than
+bundled with the app. It is a Rust-authored WebAssembly component that implements the shared plugin
+interface in [`wit/plugin-interface.wit`](../../wit/plugin-interface.wit), and it is also the
+reference example for a **Rust plugin with response hooks and state across a request**.
 
 It replaces the router's old built-in `x-opencode-session` injection. OpenCode Go rejects requests
 that do not include this header (`400 MissingSessionID`); Visual Studio 2026's custom endpoint does
@@ -30,7 +31,7 @@ import `config`, so it has no user-editable settings.
 | `plugin.json` | Package manifest: id, version, hooks, permissions and default provider filter |
 | `src/lib.rs` | Plugin implementation and SSE parser |
 | `Cargo.toml` / `Cargo.lock` | Rust crate and pinned dependencies (`wit-bindgen`, `serde_json`, `sha2`) |
-| `opencode-go-session.wasm` | Compiled WIT component committed for app builds and tests |
+| `opencode-go-session.wasm` | Compiled WIT component committed for packaging, OCI publication and tests |
 
 The plugin id is `opencode-go-session`; the display name is **OpenCode Go Visual Studio Adaptor**.
 The id stays stable across updates and renames.
@@ -168,8 +169,9 @@ wasm-tools component wit opencode-go-session.wasm
 
 The build uses `wasm32-unknown-unknown` + `wit-bindgen` and lets `wasm-tools component new` wrap the
 core module into a component. `wasm32-wasip2` is intentionally not used, so `std` does not pull in
-WASI imports. After building, commit both source and the updated `.wasm`; normal .NET builds copy
-the committed component from `plugins/opencode-go-session/` into app/test output.
+WASI imports. After building, commit both source and the updated `.wasm`. Normal app builds do not
+bundle this component into the app output; the tests project copies it so tests can install the
+fixture package, and the OCI artifact is published from `plugins/opencode-go-session/`.
 
 ## Package and install
 
@@ -181,22 +183,32 @@ Compress-Archive -Path plugins/opencode-go-session/plugin.json, `
   -DestinationPath opencode-go-session.zip -Force
 ```
 
-Install `opencode-go-session.zip` from **Plugins → Install package…**. Updates require a higher
-semantic `version` in `plugin.json`; the previous version is retained for **Rollback**, and provider
-filters, enabled state and order are preserved. Removing the plugin is allowed; the Plugins page
-offers **Install bundled** to restore the app's copy.
+Install `opencode-go-session.zip` from **Plugins → Install package…**, or first opt in to the optional project catalog with **Plugins → Add AiProvider Router registry**, then check updates and install the published release from **Available Plugins**.
+Updates require a higher semantic `version` in `plugin.json`; the previous version is retained
+for **Rollback**, and provider filters, enabled state and order are preserved.
+
+Published artifact layout:
+
+- Plugin repository: `ghcr.io/gitdonohue/aiproviderrouter/plugins/opencode-go-session`, tag `0.1.0`
+- Catalog: `ghcr.io/gitdonohue/aiproviderrouter/plugins`, tag `catalog`
+- Catalog entry `digest`: the exact plugin manifest digest
+
+Earlier app versions bundled a copy of this plugin. On upgrade, an already-installed copy stays
+installed and functional (displayed as a legacy bundled copy); fresh installations obtain it
+from the OCI catalog. Uninstalling the legacy copy and installing from the catalog switches it to
+registry source metadata.
 
 ## Tests
 
 Repository tests for this plugin use the compiled component through the real Wasmtime runtime:
 
-- [`tests/AiProviderRouter.Tests/OpenCodePluginTests.cs`](../../tests/AiProviderRouter.Tests/OpenCodePluginTests.cs) —
+- [`tests/AiProviderRouter.Tests/OpenCodePluginTests.cs`](../../tests/AiProviderRouter.Tests/OpenCodePluginTests.cs) -
   header preservation, fingerprints across turns, multimodal parts, body key precedence, Responses
   input forms, buffered and split-SSE affinity, exemptions, provider filtering and hidden credentials.
-- [`tests/AiProviderRouter.Tests/RouterIntegrationTests.cs`](../../tests/AiProviderRouter.Tests/RouterIntegrationTests.cs) —
+- [`tests/AiProviderRouter.Tests/RouterIntegrationTests.cs`](../../tests/AiProviderRouter.Tests/RouterIntegrationTests.cs) -
   end-to-end proxying with the component loaded by `PluginManager`.
-- [`tests/AiProviderRouter.Tests/PluginManagerTests.cs`](../../tests/AiProviderRouter.Tests/PluginManagerTests.cs) —
-  seeding, legacy setting migration, update/rollback and metadata refresh.
+- [`tests/AiProviderRouter.Tests/PluginManagerTests.cs`](../../tests/AiProviderRouter.Tests/PluginManagerTests.cs) -
+  legacy upgrade behavior, registry installation and update/rollback flows.
 
 ```powershell
 dotnet test tests/AiProviderRouter.Tests/AiProviderRouter.Tests.csproj
@@ -216,6 +228,7 @@ dotnet test tests/AiProviderRouter.Tests/AiProviderRouter.Tests.csproj
 6. Build with `wasm32-unknown-unknown` + `wasm-tools component new` unless your plugin needs WASI.
    If it does, remember the router provides only a minimal WASI Preview 2 context (no filesystem
    preopens, arguments, environment or sockets; stdout/stderr are logged).
-7. Add package/manifest tests and, if it ships with the app, include its `plugin.json` and `.wasm` as
-   `<Content>` in [`src/AiProviderRouter.Core/AiProviderRouter.Core.csproj`](../../src/AiProviderRouter.Core/AiProviderRouter.Core.csproj)
+7. Add package/manifest tests. Include its `plugin.json` and `.wasm` as `<Content>` in the tests
+   project; if it should ship bundled with the app, also include them in
+   [`src/AiProviderRouter.Core/AiProviderRouter.Core.csproj`](../../src/AiProviderRouter.Core/AiProviderRouter.Core.csproj)
    and register its bundled id in `PluginManager`.

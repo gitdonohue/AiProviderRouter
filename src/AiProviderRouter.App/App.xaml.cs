@@ -84,6 +84,7 @@ public partial class App : Application
 
         UpdateTrayState();
         _ = InitializeRouterAsync();
+        _ = InitializePluginsAsync();
     }
 
     public async Task ExitApplicationAsync()
@@ -148,6 +149,25 @@ public partial class App : Application
         }
 
         _dispatcher?.TryEnqueue(UpdateTrayState);
+    }
+
+    private async Task InitializePluginsAsync()
+    {
+        try
+        {
+            var result = await Services.RunAutomaticPluginUpdatesAsync();
+            if (result.Updated.Count > 0)
+            {
+                var message = result.Updated.Count == 1
+                    ? $"{result.Updated[0].PluginId} updated to {result.Updated[0].ToVersion}"
+                    : $"{result.Updated.Count} plugins updated";
+                _dispatcher?.TryEnqueue(() => MainWindow?.ShowToast(message));
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLog.Write("Automatic plugin update check failed.", ex);
+        }
     }
 
     private async Task ToggleRouterFromTrayAsync()

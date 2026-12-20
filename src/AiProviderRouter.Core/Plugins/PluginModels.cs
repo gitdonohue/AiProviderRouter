@@ -7,7 +7,7 @@ public static class PluginContract
 {
     public const string ApiVersion = "0.1.0";
     public const int ManifestSchemaVersion = 1;
-    public const int StateSchemaVersion = 1;
+    public const int StateSchemaVersion = 2;
     public const string PackageManifestFile = "plugin.json";
     public const string Description = "WIT component plugin API aiproviderrouter:plugins@0.1.0";
 }
@@ -109,12 +109,14 @@ public static class HeaderInjectionSettingKeys
     public const string InjectStreamUsage = "inject-stream-usage";
 }
 
-/// <summary>Well-known ids for the plugins shipped with the app.</summary>
+/// <summary>Well-known ids for the plugins shipped with the app or published in its catalog.</summary>
 public static class PluginIds
 {
     public const string OpenCodeGoSession = "opencode-go-session";
     public const string HeaderInjection = "header-injection";
-    public const string AnthropicProvider = "anthropic-provider";
+    public const string CommonProviders = "common-providers";
+    /// <summary>Former bundled provider plugin replaced by CommonProviders.</summary>
+    public const string LegacyAnthropicProvider = "anthropic-provider";
 }
 
 public static class PluginKinds
@@ -213,17 +215,15 @@ public sealed class InstalledPlugin
 public sealed class PluginStateDocument
 {
     public int SchemaVersion { get; set; } = PluginContract.StateSchemaVersion;
-    public bool BundledPluginSeeded { get; set; }
     public bool HeaderInjectionPluginSeeded { get; set; }
-    public bool ProviderPluginSeeded { get; set; }
+    public bool CommonProvidersPluginSeeded { get; set; }
     public List<InstalledPlugin> Plugins { get; set; } = new();
 
     public PluginStateDocument Clone() => new()
     {
         SchemaVersion = SchemaVersion,
-        BundledPluginSeeded = BundledPluginSeeded,
         HeaderInjectionPluginSeeded = HeaderInjectionPluginSeeded,
-        ProviderPluginSeeded = ProviderPluginSeeded,
+        CommonProvidersPluginSeeded = CommonProvidersPluginSeeded,
         Plugins = Plugins?.Select(p => p.Clone()).ToList() ?? new List<InstalledPlugin>(),
     };
 }
@@ -258,6 +258,21 @@ public sealed class PluginStatus
     public bool IsBundled => PluginManager.IsBundledPlugin(Config.Id);
     public string Version => Config.Version;
     public string Name => Manifest?.Name ?? Config.Id;
+}
+
+/// <summary>Bundled plugin metadata for the Available Plugins list, whether or not it is installed.</summary>
+public sealed class BundledPluginInfo
+{
+    public string Id { get; init; } = string.Empty;
+    public string Name { get; init; } = string.Empty;
+    public string Version { get; init; } = string.Empty;
+    public string Description { get; init; } = string.Empty;
+    public string Publisher { get; init; } = string.Empty;
+    public string Homepage { get; init; } = string.Empty;
+    public string Kind { get; init; } = PluginKinds.Transform;
+    public bool Installed { get; init; }
+    public bool Enabled { get; init; }
+    public string StartupError { get; init; } = string.Empty;
 }
 
 public sealed class PluginLogEntry

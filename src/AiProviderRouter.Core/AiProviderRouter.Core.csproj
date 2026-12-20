@@ -16,22 +16,16 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Content Include="..\..\plugins\opencode-go-session\plugin.json" Link="plugins\opencode-go-session\plugin.json">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </Content>
-    <Content Include="..\..\plugins\opencode-go-session\opencode-go-session.wasm" Link="plugins\opencode-go-session\opencode-go-session.wasm">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </Content>
     <Content Include="..\..\plugins\header-injection\plugin.json" Link="plugins\header-injection\plugin.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
     <Content Include="..\..\plugins\header-injection\header-injection.wasm" Link="plugins\header-injection\header-injection.wasm">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
-    <Content Include="..\..\plugins\anthropic-provider\plugin.json" Link="plugins\anthropic-provider\plugin.json">
+    <Content Include="..\..\plugins\common-providers\plugin.json" Link="plugins\common-providers\plugin.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
-    <Content Include="..\..\plugins\anthropic-provider\anthropic-provider.wasm" Link="plugins\anthropic-provider\anthropic-provider.wasm">
+    <Content Include="..\..\plugins\common-providers\common-providers.wasm" Link="plugins\common-providers\common-providers.wasm">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
   </ItemGroup>

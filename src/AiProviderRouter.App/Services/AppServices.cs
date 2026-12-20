@@ -17,6 +17,7 @@ public sealed class AppServices : IAsyncDisposable
         Settings = new SettingsStore(DataDirectory);
         Metrics = new MetricsStore(DataDirectory);
         Plugins = new PluginManager(Settings);
+        PluginRegistries = new PluginRegistryService(Settings, Plugins);
         Router = new RouterEngine(Settings, Metrics, Plugins);
     }
 
@@ -24,6 +25,7 @@ public sealed class AppServices : IAsyncDisposable
     public SettingsStore Settings { get; }
     public MetricsStore Metrics { get; }
     public PluginManager Plugins { get; }
+    public PluginRegistryService PluginRegistries { get; }
     public RouterEngine Router { get; }
     public TrayIcon? Tray { get; private set; }
 
@@ -50,6 +52,9 @@ public sealed class AppServices : IAsyncDisposable
             Router.RefreshStoppedStatus();
         }
     }
+
+    public Task<PluginAutoUpdateResult> RunAutomaticPluginUpdatesAsync() =>
+        PluginRegistries.RunAutoUpdatesAsync();
 
     public async Task<bool> SetRouterRunningAsync(bool shouldRun)
     {
@@ -82,7 +87,14 @@ public sealed class AppServices : IAsyncDisposable
             }
             finally
             {
-                Plugins.Dispose();
+                try
+                {
+                    PluginRegistries.Dispose();
+                }
+                finally
+                {
+                    Plugins.Dispose();
+                }
             }
         }
     }

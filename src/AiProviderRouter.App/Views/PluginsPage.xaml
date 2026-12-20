@@ -10,10 +10,10 @@
                 <StackPanel>
                     <TextBlock Text="Plugins" Style="{StaticResource PageTitleStyle}" />
                     <TextBlock
-                        Text="Sandboxed WIT/WebAssembly transforms for outgoing provider requests and incoming responses"
+                        Text="Sandboxed WIT/WebAssembly transforms and provider presets, installed locally or discovered from OCI registries"
                         Style="{StaticResource PageSubtitleStyle}"
                         Margin="0,4,0,0"
-                        MaxWidth="760"
+                        MaxWidth="780"
                         HorizontalAlignment="Left" />
                 </StackPanel>
                 <Button
@@ -31,62 +31,113 @@
                 </Button>
             </Grid>
 
-            <InfoBar
-                x:Name="BundledWarning"
-                Title="Bundled OpenCode Go Visual Studio Adaptor is not installed"
-                Message="OpenCode Go clients will not receive x-opencode-session until this plugin is installed and enabled for the provider."
-                Severity="Warning"
-                IsClosable="False"
-                IsOpen="False">
-                <InfoBar.ActionButton>
-                    <Button Content="Install bundled" Click="InstallBundled_Click" CornerRadius="8" />
-                </InfoBar.ActionButton>
-            </InfoBar>
-
-            <InfoBar
-                x:Name="HeaderInjectionWarning"
-                Title="Bundled Header injection plugin is not installed"
-                Message="Outgoing provider calls will not receive the configured User-Agent override or stream usage option until this plugin is installed and enabled."
-                Severity="Warning"
-                IsClosable="False"
-                IsOpen="False">
-                <InfoBar.ActionButton>
-                    <Button Content="Install bundled" Click="InstallBundledHeader_Click" CornerRadius="8" />
-                </InfoBar.ActionButton>
-            </InfoBar>
-
-            <InfoBar
-                x:Name="ProviderPluginWarning"
-                Title="Bundled Anthropic provider plugin is not installed"
-                Message="The Add Provider dialog will not offer Anthropic until this plugin is installed and enabled."
-                Severity="Warning"
-                IsClosable="False"
-                IsOpen="False">
-                <InfoBar.ActionButton>
-                    <Button Content="Install bundled" Click="InstallBundledProvider_Click" CornerRadius="8" />
-                </InfoBar.ActionButton>
-            </InfoBar>
-
             <InfoBar x:Name="ErrorInfoBar" Severity="Error" IsClosable="True" IsOpen="False" />
 
             <StackPanel x:Name="PluginList" Spacing="12" />
 
-            <Border Style="{StaticResource CardStyle}" Background="{ThemeResource CardBackgroundSubtleBrush}">
-                <Grid ColumnSpacing="14">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-                    <Border Width="34" Height="34" CornerRadius="10" Background="{ThemeResource NeutralSoftBrush}" VerticalAlignment="Top">
-                        <FontIcon Glyph="&#xE90F;" FontSize="16" Foreground="{ThemeResource SecondaryTextBrush}" />
-                    </Border>
-                    <StackPanel Grid.Column="1" Spacing="4">
-                        <TextBlock Text="Fail-closed, ordered transformations" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource PrimaryTextBrush}" />
+            <Border Style="{StaticResource CardStyle}">
+                <StackPanel Spacing="14">
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Spacing="3">
+                            <TextBlock Text="Plugin registries" Style="{StaticResource SectionTitleStyle}" />
+                            <TextBlock
+                                Text="Discover and update plugins from OCI registries. No registry is configured by default. You can opt in to the AiProvider Router project catalog at ghcr.io/gitdonohue/aiproviderrouter/plugins or add your own. Registry tokens are encrypted with Windows DPAPI."
+                                Style="{StaticResource SectionSubtitleStyle}"
+                                TextWrapping="Wrap"
+                                MaxWidth="680"
+                                HorizontalAlignment="Left" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <Button Click="RefreshRegistries_Click" AutomationProperties.Name="Check registries for plugins and updates" CornerRadius="8" Padding="11,7">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon Glyph="&#xE72C;" FontSize="13" />
+                                    <TextBlock Text="Check updates" FontSize="12.5" />
+                                </StackPanel>
+                            </Button>
+                            <Button Click="AddRegistry_Click" AutomationProperties.Name="Add OCI registry" CornerRadius="8" Padding="11,7" Style="{StaticResource AccentButtonStyle}">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon Glyph="&#xE710;" FontSize="13" />
+                                    <TextBlock Text="Add registry…" FontSize="12.5" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Spacing="3">
+                            <TextBlock Text="Automatic updates" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource PrimaryTextBrush}" />
+                            <TextBlock
+                                Text="At startup, install newer versions of already-installed plugins from registry catalogs. Updates that request new permissions are skipped and left for manual approval."
+                                Style="{StaticResource SectionSubtitleStyle}"
+                                TextWrapping="Wrap"
+                                MaxWidth="680"
+                                HorizontalAlignment="Left" />
+                        </StackPanel>
+                        <ToggleSwitch
+                            x:Name="AutoUpdateToggle"
+                            Grid.Column="1"
+                            OnContent="On"
+                            OffContent="Off"
+                            VerticalAlignment="Center"
+                            Toggled="AutoUpdateToggle_Toggled" />
+                    </Grid>
+
+                    <Border Height="1" Background="{ThemeResource DividerBrush}" />
+
+                    <StackPanel x:Name="RegistryList" Spacing="10" />
+                    <TextBlock
+                        x:Name="RegistryEmptyText"
+                        Text="No registries configured. Add an OCI registry or opt in to the AiProvider Router project catalog below."
+                        Style="{StaticResource SectionSubtitleStyle}"
+                        TextWrapping="Wrap"
+                        Visibility="Collapsed" />
+
+                    <StackPanel Orientation="Horizontal" Spacing="10">
                         <TextBlock
-                            Text="Transform plugins are fail-closed and ordered: outgoing hooks run top to bottom and incoming response hooks run in reverse order. A transforming plugin that traps, times out or returns invalid output fails the request locally instead of being silently skipped. Provider-catalog plugins (kind provider) contribute Add Provider presets and never run in the request pipeline. Installed plugin state lives in plugins.json."
-                            Style="{StaticResource SectionSubtitleStyle}" />
+                            x:Name="RegistryStatusText"
+                            FontSize="12"
+                            Foreground="{ThemeResource TertiaryTextBrush}"
+                            VerticalAlignment="Center" />
+                        <Button
+                            x:Name="AddDefaultRegistryButton"
+                            Click="AddDefaultRegistry_Click"
+                            AutomationProperties.Name="Opt in to the AiProvider Router plugin registry"
+                            ToolTipService.ToolTip="Opt in to https://ghcr.io/gitdonohue/aiproviderrouter/plugins"
+                            CornerRadius="8"
+                            Padding="10,5"
+                            Visibility="Collapsed">
+                            <TextBlock Text="Add AiProvider Router registry" FontSize="12" />
+                        </Button>
                     </StackPanel>
-                </Grid>
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource CardStyle}">
+                <StackPanel Spacing="12">
+                    <StackPanel Spacing="3">
+                        <TextBlock Text="Available Plugins" Style="{StaticResource SectionTitleStyle}" />
+                        <TextBlock
+                            Text="Bundled plugins plus one latest release per plugin from all reachable registries. Install or update after reviewing the requested permissions and publisher details."
+                            Style="{StaticResource SectionSubtitleStyle}"
+                            TextWrapping="Wrap"
+                            MaxWidth="720"
+                            HorizontalAlignment="Left" />
+                    </StackPanel>
+                    <TextBlock
+                        x:Name="DiscoveryEmptyText"
+                        Text="Checking registries…"
+                        Style="{StaticResource SectionSubtitleStyle}"
+                        TextWrapping="Wrap" />
+                    <StackPanel x:Name="DiscoveryList" Spacing="10" />
+                </StackPanel>
             </Border>
         </StackPanel>
     </ScrollViewer>

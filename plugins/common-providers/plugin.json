@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "common-providers",
+  "name": "Common providers",
+  "version": "0.2.0",
+  "description": "Adds the Anthropic Claude Messages API preset and 12 widely used OpenAI-compatible provider presets (Google Gemini, Groq, Mistral AI, DeepSeek, xAI, Together AI, Fireworks AI, Perplexity, Cerebras, Cohere, Moonshot AI and Alibaba Cloud Qwen) to the Add Provider dialog.",
+  "apiVersion": "0.1.0",
+  "component": "common-providers.wasm",
+  "kind": "provider",
+  "publisher": "AiProvider Router",
+  "homepage": "https://github.com/gitdonohue/AiProviderRouter"
+}

@@ -176,6 +176,7 @@ public class RouterIntegrationTests
             });
             var metrics = new MetricsStore(temp.Path);
             var plugins = new PluginManager(settings);
+            plugins.Install(FixturePackages.OpenCodeGoSession());
             plugins.SetSettings(PluginManager.HeaderInjectionPluginId, new Dictionary<string, string>
             {
                 [HeaderInjectionSettingKeys.UserAgent] = "TestRouter/1.0 (integration-test)",
@@ -585,7 +586,7 @@ public class RouterIntegrationTests
     {
         await using var harness = await Harness.StartAsync();
 
-        harness.Plugins.SetEnabled(PluginManager.BundledPluginId, false);
+        harness.Plugins.SetEnabled(PluginIds.OpenCodeGoSession, false);
         using (var request = ChatRequest("""{"model":"glm-5.3","messages":[{"role":"user","content":"no injection"}]}"""))
         using (var response = await harness.Client.SendAsync(request))
         {
@@ -609,7 +610,7 @@ public class RouterIntegrationTests
 
         Assert.Equal("ses_client_kept", harness.Upstream.RequestList[1].Headers["x-opencode-session"]);
 
-        harness.Plugins.SetEnabled(PluginManager.BundledPluginId, true);
+        harness.Plugins.SetEnabled(PluginIds.OpenCodeGoSession, true);
         using (var request = ChatRequest("""{"model":"glm-5.3","messages":[{"role":"user","content":"injection back on"}]}"""))
         using (var response = await harness.Client.SendAsync(request))
         {

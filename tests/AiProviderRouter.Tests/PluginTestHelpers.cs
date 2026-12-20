@@ -7,31 +7,26 @@ namespace AiProviderRouter.Tests;
 
 internal static class FixturePackages
 {
-    public static string BundledPluginDirectory =>
-        Path.Combine(AppContext.BaseDirectory, "plugins", PluginManager.BundledPluginId);
+    public static string OpenCodeGoSessionDirectory =>
+        Path.Combine(AppContext.BaseDirectory, "plugins", PluginIds.OpenCodeGoSession);
 
     public static string BundledHeaderInjectionDirectory =>
         Path.Combine(AppContext.BaseDirectory, "plugins", PluginManager.HeaderInjectionPluginId);
 
-    public static string BundledAnthropicProviderDirectory =>
-        Path.Combine(AppContext.BaseDirectory, "plugins", PluginManager.ProviderPluginId);
+    public static string CommonProvidersDirectory =>
+        Path.Combine(AppContext.BaseDirectory, "plugins", PluginManager.CommonProvidersPluginId);
 
-    public static PluginPackage AnthropicProvider(string version = "0.1.0")
+    public static PluginPackage OpenCodeGoSession(string version = "0.1.0")
     {
-        var directory = BundledAnthropicProviderDirectory;
-        var manifest = JsonSerializer.Deserialize<PluginManifest>(
-            File.ReadAllText(Path.Combine(directory, "plugin.json")),
-            JsonDefaults.Indented)!;
-        manifest.Version = version;
-        manifest = PluginPackageReader.ValidateManifest(manifest);
-        var bytes = File.ReadAllBytes(Path.Combine(directory, manifest.Component));
+        var package = PluginPackageReader.ReadFromDirectory(OpenCodeGoSessionDirectory, "test");
+        package.Manifest.Version = version;
         return new PluginPackage
         {
-            Manifest = manifest,
-            ComponentBytes = bytes,
-            ComponentSha256 = PluginPackageReader.Sha256Hex(bytes),
-            SourceKind = "bundled",
-            SourceLocation = directory,
+            Manifest = PluginPackageReader.ValidateManifest(package.Manifest),
+            ComponentBytes = package.ComponentBytes,
+            ComponentSha256 = package.ComponentSha256,
+            SourceKind = "test",
+            SourceLocation = package.SourceLocation,
         };
     }
 
@@ -50,6 +45,25 @@ internal static class FixturePackages
             ComponentBytes = bytes,
             ComponentSha256 = PluginPackageReader.Sha256Hex(bytes),
             SourceKind = "bundled",
+            SourceLocation = directory,
+        };
+    }
+
+    public static PluginPackage CommonProviders(string version = "0.2.0")
+    {
+        var directory = CommonProvidersDirectory;
+        var manifest = JsonSerializer.Deserialize<PluginManifest>(
+            File.ReadAllText(Path.Combine(directory, "plugin.json")),
+            JsonDefaults.Indented)!;
+        manifest.Version = version;
+        manifest = PluginPackageReader.ValidateManifest(manifest);
+        var bytes = File.ReadAllBytes(Path.Combine(directory, manifest.Component));
+        return new PluginPackage
+        {
+            Manifest = manifest,
+            ComponentBytes = bytes,
+            ComponentSha256 = PluginPackageReader.Sha256Hex(bytes),
+            SourceKind = "test",
             SourceLocation = directory,
         };
     }
@@ -80,20 +94,6 @@ internal static class FixturePackages
         };
     }
 
-    public static PluginPackage Bundled(string version = "0.1.0")
-    {
-        var package = PluginPackageReader.ReadFromDirectory(BundledPluginDirectory, "bundled");
-        package.Manifest.Version = version;
-        return new PluginPackage
-        {
-            Manifest = PluginPackageReader.ValidateManifest(package.Manifest),
-            ComponentBytes = package.ComponentBytes,
-            ComponentSha256 = package.ComponentSha256,
-            SourceKind = "bundled",
-            SourceLocation = package.SourceLocation,
-        };
-    }
-
     public static string ClonePackageDirectory(PluginPackage package, string? directory = null, Action<PluginManifest>? mutate = null)
     {
         directory ??= Path.Combine(Path.GetTempPath(), "AiProviderRouterTests", "packages", Guid.NewGuid().ToString("N"));
@@ -114,24 +114,32 @@ internal sealed class PluginTestHost : IDisposable
 {
     public PluginTestHost(
         PluginRuntimeLimits? limits = null,
-        string? bundledDirectory = null,
+        string? headerInjectionBundledDirectory = null,
+        string? commonProvidersBundledDirectory = null,
         bool seedHeaderInjection = false,
-        bool seedProviderPlugin = false)
+        bool seedCommonProviders = false,
+        bool installOpenCodeSession = true)
     {
         Temp = new TempDirectory();
         Settings = new SettingsStore(Temp.Path);
-        if (!seedHeaderInjection || !seedProviderPlugin)
+        if (!seedHeaderInjection || !seedCommonProviders)
         {
             // Mark bundled plugins not under test as "already seeded" with no installed entry so
             // isolated runtime/pipeline tests do not compile them on every host.
             var headerSeeded = seedHeaderInjection ? "false" : "true";
-            var providerSeeded = seedProviderPlugin ? "false" : "true";
+            var commonProvidersSeeded = seedCommonProviders ? "false" : "true";
             File.WriteAllText(
                 Path.Combine(Temp.Path, "plugins.json"),
-                $"{{\"schemaVersion\":1,\"bundledPluginSeeded\":false,\"headerInjectionPluginSeeded\":{headerSeeded},\"providerPluginSeeded\":{providerSeeded},\"plugins\":[]}}");
+                $"{{\"schemaVersion\":2,\"headerInjectionPluginSeeded\":{headerSeeded},\"commonProvidersPluginSeeded\":{commonProvidersSeeded},\"plugins\":[]}}");
         }
 
-        Plugins = new PluginManager(Settings, limits, bundledDirectory);
+        Plugins = new PluginManager(Settings, limits, headerInjectionBundledDirectory, commonProvidersBundledDirectory);
+        if (installOpenCodeSession)
+        {
+            // The OpenCode Go Visual Studio Adaptor is distributed through the plugin registry,
+            // so tests that exercise its behavior install the fixture package explicitly.
+            Plugins.Install(FixturePackages.OpenCodeGoSession());
+        }
     }
 
     public TempDirectory Temp { get; }

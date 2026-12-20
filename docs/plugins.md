@@ -1,12 +1,15 @@
 # Plugins
 
-AiProvider Router supports local plugins implemented as **WebAssembly components** whose interface is described by a **WIT** contract. Plugins transform outgoing provider requests and incoming responses without running native code in the router process.
+AiProvider Router supports plugins implemented as **WebAssembly components** whose interface is described by a **WIT** contract. Plugins can be installed from local package files or discovered and updated from **OCI registries** while still running sandboxed without native code in the router process.
 
-Three first-party plugins ship with the app:
+Two plugins ship **bundled** with the app:
 
-- **OpenCode Go Visual Studio Adaptor** (`plugins/opencode-go-session`, Rust): replaces the old built-in `x-opencode-session` injection. It is enabled for the `opencode-go` provider on new installations and is migrated from the previous `Inject x-opencode-session` setting on upgrade.
 - **Header injection** (`plugins/header-injection`, **C# compiled to WASM**): owns the old Settings card for `User-Agent` override/value and `stream_options.include_usage` on streaming Chat Completions requests. It applies to all providers by default, and its options are edited on the Plugins page. The old built-in settings are migrated into this plugin's configuration on first startup.
-- **Anthropic provider** (`plugins/anthropic-provider`, Rust, `kind: "provider"`): contributes the **Anthropic** option to the **Add Provider** dialog, including `https://api.anthropic.com/v1`, `x-api-key` authentication for router-stored keys, and the `anthropic-version: 2023-06-01` default header. See [`plugins/anthropic-provider/README.md`](../plugins/anthropic-provider/README.md).
+- **Common providers** (`plugins/common-providers`, Rust, `kind: "provider"`): contributes the **Anthropic** preset (`https://api.anthropic.com/v1`, `x-api-key` authentication, `anthropic-version: 2023-06-01` default header) plus 12 common OpenAI-compatible providers (Google Gemini, Groq, Mistral AI, DeepSeek, xAI, Together AI, Fireworks AI, Perplexity, Cerebras, Cohere, Moonshot AI and Alibaba Cloud Qwen) to the **Add Provider** dialog. See [`plugins/common-providers/README.md`](../plugins/common-providers/README.md).
+
+One first-party plugin is distributed through the optional project OCI catalog rather than bundled:
+
+- **OpenCode Go Visual Studio Adaptor** (`plugins/opencode-go-session`, Rust): replaces the old built-in `x-opencode-session` injection. It is published at `ghcr.io/gitdonohue/aiproviderrouter/plugins/opencode-go-session:0.1.0` and advertised by the project catalog (`ghcr.io/gitdonohue/aiproviderrouter/plugins`, tag `catalog`). The project catalog is **opt-in**: add it with **Add AiProvider Router registry** on the **Plugins** page, check for updates, then install the plugin from **Available Plugins**. It is enabled for the `opencode-go` provider by default. See [`plugins/opencode-go-session/README.md`](../plugins/opencode-go-session/README.md).
 
 ## Contract
 
@@ -46,7 +49,7 @@ The host invokes `transform` for hooks listed in the manifest:
 | `incoming-response-chunk` | For each transformed response chunk (SSE or transformed stream) | Current chunk as body |
 | `flush` (end hook) | Once per response that ran a response hook | Returns bytes to append |
 
-`outcome.change` is optional. Present fields replace the corresponding message fields; absent fields are left alone. `outcome.annotations` carries optional host-recognized session metrics (`session-id`, `session-source`, `session-injected`, `body-modified`) so the bundled OpenCode Go plugin keeps the Dashboard and Activity session counters accurate.
+`outcome.change` is optional. Present fields replace the corresponding message fields; absent fields are left alone. `outcome.annotations` carries optional host-recognized session metrics (`session-id`, `session-source`, `session-injected`, `body-modified`) so the OpenCode Go plugin keeps the Dashboard and Activity session counters accurate.
 
 Bodies are passed as a `body { encoding, data }` record:
 
@@ -114,7 +117,7 @@ A plugin can declare editable settings. The manifest describes their controls; v
 - `apiVersion` must currently be `0.1.0`.
 - `kind` is `transform` (default) or `provider`.
 - `component` must be a plain `.wasm` file name in the package root.
-- `publisher` is metadata for display and future OCI discovery.
+- `publisher` is metadata for display and registry discovery.
 - `defaultProviderIds` controls the provider filter chosen on first installation. Omit it to apply the plugin to all providers; an explicit empty list applies to no providers until configured.
 - Installed user configuration (enabled state, provider filter, order, retained previous version, source metadata) is kept separately in `plugins.json`, not in the package.
 
@@ -154,7 +157,7 @@ Plugins cannot change the upstream URL, HTTP method, API path, hop-by-hop header
 
 ## Local installation and management
 
-Open **Plugins** in the app to install, update, enable/disable, reorder, assign providers and uninstall plugins.
+Open **Plugins** in the app to install, update, enable/disable, reorder, assign providers and uninstall plugins. The same page manages OCI registries, discovery and automatic updates (see below).
 
 Supported local package forms:
 
@@ -171,24 +174,26 @@ Installing is staged and validated before it changes the active state:
 
 ```text
 %LOCALAPPDATA%\AiProviderRouter\
-  plugins.json                      installed state, filters, order, approvals
+  plugins.json                      installed state, filters, order, approvals, source metadata
+  registries.json                   configured OCI registries (+ DPAPI-protected credentials)
   plugins\installed\<id>\<version>\  active package (plugin.json + component)
   plugins\previous\<id>\<version>\   retained version for rollback
   logs\plugins\plugin.log           JSONL plugin logs (+ .1 / .2 rotation)
 ```
 
-If the bundled plugin is missing, the Plugins page shows a warning and a **Restore bundled** action. Uninstalling it is allowed; it is not recreated until the user restores it.
+If a bundled plugin is not installed, it is listed in **Available Plugins** with an **Install** action and its bundled source. Uninstalling it is allowed; it is not recreated until the user installs it again. Registry-distributed plugins are installed, updated and uninstalled through the same list without a bundled fallback.
 
-### Current migration from built-in session and header injection
+### Migration from earlier bundled plugins and settings
 
 On first startup with plugin support:
 
-- `Inject x-opencode-session = On` (or no previous setting) seeds the bundled `opencode-go-session` plugin **enabled**.
-- `Inject x-opencode-session = Off` seeds it **disabled**.
 - `Override User-Agent`, `User-Agent` and `Request token usage on streaming calls` seed the bundled `header-injection` plugin's `override-user-agent`, `user-agent` and `inject-stream-usage` settings. Missing legacy values use the plugin manifest defaults.
+- The legacy `Inject x-opencode-session` setting is removed from `settings.json`. Session injection is no longer bundled; on a fresh installation, opt in to the project OCI catalog and install the `opencode-go-session` plugin. If an earlier app version already seeded the bundled `opencode-go-session` plugin, that installed copy remains in `plugins.json` and keeps working (shown as a legacy bundled copy) until updated or uninstalled.
+- The former standalone bundled `anthropic-provider` plugin is retired automatically: a bundled entry from an earlier version is removed from `plugins.json` (and its installed files deleted), and bundled `common-providers` 0.2.0 is seeded **enabled** with the Anthropic preset plus the 12 OpenAI-compatible providers. An existing `common-providers` registry install (for example 0.1.0) is upgraded in place to the bundled 0.2.0 while preserving provider filters and enabled state; the previous version is retained for rollback.
+- Older `registries.json` files that recorded `defaultRegistrySeeded: true` have the pristine automatically seeded project catalog removed once on load so the catalog is opt-in for upgrades too. Custom registries are preserved and the catalog can be re-added with **Add AiProvider Router registry**.
+- Existing `common-providers` 0.1.0 registry installs with a retained previous version follow the normal update/rollback flow.
 - Legacy keys are removed from `settings.json`; subsequent state is controlled only from **Plugins** (provider filters, enable/disable, order, per-plugin Settings).
-- On existing installs upgraded to provider plugins, the bundled `anthropic-provider` plugin is seeded **enabled** and its preset appears in **Add Provider**. Uninstalling or disabling it removes the Anthropic preset until restored.
-- The old Core session resolver and built-in User-Agent/stream-usage code have been removed. If a bundled plugin is missing, disabled, uninstalled or fails to load, no silent built-in fallback occurs.
+- The old Core session resolver and built-in User-Agent/stream-usage code have been removed. If a bundled plugin or the registry-distributed session plugin is missing, disabled, uninstalled or fails to load, no silent built-in fallback occurs.
 
 ## Developer mode and plugin logs
 
@@ -214,10 +219,10 @@ It targets `net11.0` / `wasi-wasm` with `BytecodeAlliance.Componentize.DotNet.Wa
 
 The C# runtime imports WASI Preview 2 (`wasi:io`, `wasi:cli`, `wasi:filesystem/types`, `wasi:clocks`, `wasi:random`, ...). That is why `PluginRuntime` links the router's host imports alongside Wasmtime's WASI Preview 2 definitions and gives each store a minimal WASI configuration (no filesystem preopens, args or environment; stdout/stderr become plugin log entries).
 
-### Rust (`OpenCode Go Visual Studio Adaptor`, `Anthropic provider` and test fixture)
+### Rust (`OpenCode Go Visual Studio Adaptor`, `Common providers` and test fixture)
 
-- Transform plugin: [`plugins/opencode-go-session`](../plugins/opencode-go-session)
-- Provider plugin: [`plugins/anthropic-provider`](../plugins/anthropic-provider)
+- Transform plugin (distributed through the default OCI catalog): [`plugins/opencode-go-session`](../plugins/opencode-go-session)
+- Provider plugin (bundled): [`plugins/common-providers`](../plugins/common-providers)
 - Test fixture: [`tests/fixtures/plugins/test-transform`](../tests/fixtures/plugins/test-transform)
 
 The Rust components target `wasm32-unknown-unknown` and are wrapped with `wasm-tools component new`; this emits self-contained components with no WASI imports, so they do not depend on a WASI host context.
@@ -230,14 +235,141 @@ cargo install wasm-tools --locked
 dotnet run --file tools/build-plugins.cs
 ```
 
-The tool builds the C# component, builds/wraps all three Rust components, checks the expected imports/exports, verifies Rust components have no `wasi:` imports, and reports each SHA-256. It also requires the componentize-dotnet NuGet packages (restored from `nuget.org` and the `dotnet-experimental` feed). Commit the rebuilt `.wasm` alongside source and manifest changes. The normal .NET build copies all bundled plugins into every app/test output.
+The tool builds the C# component and all three Rust components (the registry-distributed OpenCode Go transform plugin, the bundled Common providers plugin and the test fixture), checks the expected imports/exports, verifies the Rust components have no `wasi:` imports, and reports each SHA-256. It also requires the componentize-dotnet NuGet packages (restored from `nuget.org` and the `dotnet-experimental` feed). Commit the rebuilt `.wasm` alongside source and manifest changes. The normal .NET build copies the bundled `header-injection` and `common-providers` plugins into app/test output; the tests project separately copies `opencode-go-session` so tests can install it, while the app obtains it from the OCI catalog.
 
-## Future distribution (not yet implemented)
+## OCI registries, discovery and updates
 
-This first milestone stores and manages plugins locally. Manifest publisher/homepage fields, immutable installed versions, package digests and runtime leases are already in place for a later OCI distribution milestone:
+Plugins can be distributed through any OCI Distribution Spec v2 registry (for example GHCR). **No registry is configured by default.** The app provides an opt-in project catalog:
 
-- user-managed OCI registries and discovery;
-- default project catalog under `ghcr.io/gitdonohue/aiproviderrouter/plugins` with a catalog artifact because public GHCR has no anonymous registry-wide catalog;
-- manual/automatic updates with the same digest, signature and permission-escalation checks.
+```text
+https://ghcr.io/gitdonohue/aiproviderrouter/plugins   catalog tag: catalog
+```
 
-No registry network calls are made in this version.
+Use **Add AiProvider Router registry** on the **Plugins** page (or **Add registry…**) to opt in. Public GHCR has no generally usable anonymous registry-wide catalog endpoint, so the project catalog uses a **catalog artifact** at that repository and tag. You can add any number of custom registry repositories, remove registries (including the project catalog), and re-add the project catalog with the same opt-in button. Installing or removing a registry never uninstalls plugins already installed on the machine. With no registries configured, discovery and automatic updates make no registry network calls.
+
+### Configured registries
+
+Registries are stored in `registries.json` (created when you opt in or add a registry; the document is empty by default):
+
+```json
+{
+  "schemaVersion": 2,
+  "registries": [
+    {
+      "id": "aiproviderrouter",
+      "name": "AiProvider Router plugins",
+      "reference": "https://ghcr.io/gitdonohue/aiproviderrouter/plugins",
+      "catalogTag": "catalog",
+      "username": "",
+      "protectedToken": "",
+      "addedAtUtc": "2026-12-19T00:00:00+00:00",
+      "updatedAtUtc": "2026-12-19T00:00:00+00:00"
+    }
+  ]
+}
+```
+
+The example above shows the project catalog after clicking **Add AiProvider Router registry**.
+
+- `reference` is a repository URL without a tag or digest. `https://` is assumed when no scheme is given; `http://` is allowed for local/test registries. Repository path segments must be plain lowercase letters, digits and single `.`, `_` or `-` separators.
+- `catalogTag` defaults to `catalog` and names the catalog artifact within that repository.
+- Optional `username` and password/token authenticate to the registry. The password/token is encrypted with Windows DPAPI (current-user scope) before being written as `protectedToken`; plaintext is never persisted.
+- No registry is seeded automatically. If `registries.json` is corrupt it is backed up as `registries.json.corrupt-<timestamp>.json`, the registry list is reset to empty and the file is rewritten (the project catalog is not re-added without opt-in).
+- Discovery errors are shown on the registry row and logged (hook `registry`); one unreachable registry does not hide plugins offered by other registries.
+
+### Catalog artifact format
+
+A catalog artifact is an OCI image manifest at `GET /v2/<catalog-repository>/manifests/<catalogTag>`:
+
+```json
+{
+  "schemaVersion": 2,
+  "mediaType": "application/vnd.oci.image.manifest.v1+json",
+  "artifactType": "application/vnd.aiproviderrouter.catalog.v1+json",
+  "config": {
+    "mediaType": "application/vnd.aiproviderrouter.catalog.v1+json",
+    "digest": "sha256:<catalog-json-digest>",
+    "size": 1234
+  },
+  "layers": []
+}
+```
+
+The config blob at `GET /v2/<catalog-repository>/blobs/<catalog-json-digest>` is a JSON catalog:
+
+```json
+{
+  "schemaVersion": 1,
+  "plugins": [
+    {
+      "id": "opencode-go-session",
+      "name": "OpenCode Go Visual Studio Adaptor",
+      "version": "0.1.0",
+      "description": "Adds OpenCode Go's required x-opencode-session header using stable per-conversation ids, explicit body keys or Responses API affinity, and preserves a session supplied by the client.",
+      "publisher": "AiProvider Router",
+      "homepage": "https://github.com/gitdonohue/AiProviderRouter",
+      "kind": "transform",
+      "digest": "sha256:<plugin-manifest-digest>"
+    }
+  ]
+}
+```
+
+- `id`, `version`, `name`, `kind` (`transform` or `provider`), `digest` (SHA-256 of the plugin artifact manifest) and optional description/publisher/homepage are validated. A catalog may list multiple versions of the same plugin id; discovery keeps the highest semantic version per registry. Duplicate `id` + `version` entries or malformed catalogs reject that catalog with a visible error.
+- When several reachable registries advertise the same plugin id, discovery chooses the highest semantic version; earlier registries in `registries.json` win ties.
+
+### Plugin artifact format
+
+Each release is an OCI image manifest in the repository `<catalog-repository>/<plugin-id>` (for example `ghcr.io/gitdonohue/aiproviderrouter/plugins/opencode-go-session`), normally tagged with its semantic version. The catalog entry's `digest` pins the exact manifest:
+
+```json
+{
+  "schemaVersion": 2,
+  "mediaType": "application/vnd.oci.image.manifest.v1+json",
+  "artifactType": "application/vnd.aiproviderrouter.plugin.v1",
+  "config": {
+    "mediaType": "application/vnd.aiproviderrouter.plugin.manifest.v1+json",
+    "digest": "sha256:<plugin.json digest>",
+    "size": 812
+  },
+  "layers": [
+    {
+      "mediaType": "application/vnd.aiproviderrouter.plugin.wasm.v1",
+      "digest": "sha256:<component digest>",
+      "size": 17983
+    }
+  ]
+}
+```
+
+- The config blob is the exact `plugin.json` bytes validated by `PluginPackageReader` and must identify the same plugin `id`, `version` and `kind` as the catalog entry.
+- The single layer blob is the `.wasm` WebAssembly component bytes.
+- The client fetches manifests and blobs from `/v2/<repository>/manifests/<tag-or-digest>` and `/v2/<repository>/blobs/<digest>` with standard `Accept` headers.
+
+### Authentication and integrity checks
+
+- **Bearer challenge** (GHCR/Docker style): on `401` with `WWW-Authenticate: Bearer realm="...",service="...",scope="..."`, the router requests a token from the realm for the repository pull scope, retries with `Authorization: Bearer <token>`, and caches the token in memory per repository until the realm-reported `expires_in` (with a 30-second safety margin). When a username and protected token are configured, they are sent as Basic credentials to the token endpoint (and `account=<username>` is included).
+- **Basic challenge**: registries that return `WWW-Authenticate: Basic` receive the configured username and password/token directly.
+- **Anonymous access** is used when no credentials are configured. GHCR allows anonymous pulls only after the package visibility is set to Public; new packages start private.
+- Every fetched manifest pinned by digest, config blob, and component layer is verified against its declared descriptor size and SHA-256 digest. Secret or tampered content, wrong media types, unsupported image indexes, invalid `plugin.json` content, catalog/manifest id/version/kind mismatches and invalid WebAssembly headers are rejected before installation.
+- Installing or updating from a registry still runs `PluginManager` validation: semantic-version update rules, component compilation against the WIT contract, permission-escalation approval, digest checks, previous-version retention for rollback and atomic package storage.
+
+### Discovery interface
+
+The **Plugins** page includes **Plugin registries** and **Available Plugins** cards. No registry is present initially; **Add AiProvider Router registry** opts in to the project catalog. **Available Plugins** lists bundled plugins alongside the latest registry-discovered plugin releases, with the plugin's source shown before its description.
+
+- **Add AiProvider Router registry** (shown while the project catalog is absent) opts in to `ghcr.io/gitdonohue/aiproviderrouter/plugins` and immediately checks it.
+- **Add registry…** asks for a name, repository reference, catalog tag and optional username/token. Validation errors (bad reference, duplicate repository, incomplete credentials) appear inline in the dialog. **Remove** removes a registry without uninstalling its installed plugins.
+- **Check updates** fetches all configured catalogs. Each registry row reports its plugin count or the check error; the **Available Plugins** list includes bundled plugins plus one latest release per plugin from reachable registries with name, version, source, description, publisher, homepage and registry.
+- **Install** downloads and validates the package, shows the normal permission/publisher confirmation (including the registry name and reference) and installs it.
+- **Update** appears when the discovered release is newer than the installed version. The normal update confirmation requires explicit approval for any added permissions. Installed plugins show **INSTALLED vX.Y.Z** (and **DISABLED** when disabled).
+- Plugin cards show their source (`Bundled with app`, `OCI registry · <repository>/<plugin-id>@sha256:...`, or local package type).
+- **Automatic updates** (off by default) correspond to `autoUpdatePlugins` in `settings.json`. When enabled, startup checks registry catalogs and automatically updates already-installed plugins to newer releases when no new permissions are requested. Updates that add permissions, failed downloads/checks or missing catalog entries are logged (`registry-update`) and skipped; new plugins are never installed automatically. When disabled, startup performs no registry network calls.
+- Removing a registry only stops future discovery/updates from it; installed plugins remain until uninstalled.
+- GitHub Container Registry creates new packages as **private** even when pushed from a public repository. To let the opt-in project catalog be read anonymously, set the catalog package and each new plugin package to **Public** once in GitHub package settings (Package settings → Change visibility → Public). Private registries can instead be added to the app with a username and DPAPI-protected token.
+
+### Publishing plugins
+
+Any OCI client that can push custom media types and raw blobs can publish the two artifacts above. The optional project catalog currently advertises `opencode-go-session` 0.1.0 (OpenCode Go Visual Studio Adaptor) using the `plugin.json` and compiled `.wasm` committed under [`plugins/opencode-go-session`](../plugins/opencode-go-session); bundled plugins (`header-injection` and `common-providers`) ship inside the app instead. Installed packages remain immutable under `plugins/installed/<id>/<version>/`; registry updates create a retained previous version exactly like local updates, and **Rollback** swaps back to it.
+
+Registry tokens and installed plugin packages are local to the Windows user profile. Registry distribution does not change the WIT contract, the sandbox limits or the proxy pipeline.

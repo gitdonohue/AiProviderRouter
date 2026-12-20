@@ -185,7 +185,8 @@ public class PluginPackageTests
     [Fact]
     public void Provider_kind_manifests_are_validated_separately_from_transform_plugins()
     {
-        var package = FixturePackages.AnthropicProvider();
+        var package = FixturePackages.CommonProviders();
+        Assert.Equal("0.2.0", package.Manifest.Version);
         Assert.Equal(PluginKinds.Provider, package.Manifest.Kind);
         Assert.Empty(package.Manifest.Hooks);
         Assert.Empty(package.Manifest.Permissions);
@@ -231,7 +232,7 @@ public class PluginPackageTests
     public void Directory_wasm_sidecar_and_zip_root_packages_are_read()
     {
         using var temp = new TempDirectory();
-        var package = FixturePackages.Bundled();
+        var package = FixturePackages.OpenCodeGoSession();
         var directory = FixturePackages.ClonePackageDirectory(package, Path.Combine(temp.Path, "package"));
 
         var fromDirectory = PluginPackageReader.ReadFromDirectory(directory);
@@ -268,7 +269,7 @@ public class PluginPackageTests
     public void Zip_traversal_and_missing_or_mismatched_parts_are_rejected()
     {
         using var temp = new TempDirectory();
-        var package = FixturePackages.Bundled();
+        var package = FixturePackages.OpenCodeGoSession();
         var manifestBytes = PluginPackageReader.ReadManifestBytes(package.Manifest);
 
         var traversalZip = Path.Combine(temp.Path, "traversal.zip");

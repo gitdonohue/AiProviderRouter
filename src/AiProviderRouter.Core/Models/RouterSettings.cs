@@ -45,7 +45,7 @@ public sealed class ProviderProfile
 /// <summary>All user-configurable router behavior.</summary>
 public sealed class RouterSettings
 {
-    public const int CurrentSchemaVersion = 4;
+    public const int CurrentSchemaVersion = 5;
     public const string OpenCodeGoProviderId = "opencode-go";
     public const string OpenCodeGoBaseUrl = "https://opencode.ai/inference/go/openai/v1";
     public const string DefaultUserAgent = "AiProviderRouter/1.0 (Visual Studio Copilot)";
@@ -56,8 +56,8 @@ public sealed class RouterSettings
     public List<ProviderProfile> Providers { get; set; } = new();
 
     /// <summary>
-    /// Schema 1 persisted the built-in session toggle. The first plugin-manager startup consumes
-    /// this value to choose the bundled OpenCode Go plugin's initial enabled state, then clears it.
+    /// Schema 1 persisted the built-in session toggle. The plugin manager removes this obsolete
+    /// value on startup; session injection is now a registry-distributed plugin.
     /// </summary>
     [JsonPropertyName("injectSessionHeader")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -82,6 +82,9 @@ public sealed class RouterSettings
     public bool StartRouterOnLaunch { get; set; } = true;
     public bool StartWithWindows { get; set; }
     public bool DeveloperMode { get; set; }
+
+    /// <summary>When enabled, newer registry releases are installed automatically at startup unless they request new permissions.</summary>
+    public bool AutoUpdatePlugins { get; set; }
 
     public static RouterSettings CreateDefault() => new()
     {
@@ -123,6 +126,7 @@ public sealed class RouterSettings
         StartRouterOnLaunch = StartRouterOnLaunch,
         StartWithWindows = StartWithWindows,
         DeveloperMode = DeveloperMode,
+        AutoUpdatePlugins = AutoUpdatePlugins,
     };
 }
 

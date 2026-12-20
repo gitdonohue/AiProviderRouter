@@ -12,12 +12,10 @@ namespace AiProviderRouter.Core.Plugins;
 /// </summary>
 public sealed class PluginManager : IDisposable
 {
-    public const string BundledPluginId = PluginIds.OpenCodeGoSession;
-    public const string BundledPluginDisplayName = "OpenCode Go Visual Studio Adaptor";
     public const string HeaderInjectionPluginId = PluginIds.HeaderInjection;
     public const string HeaderInjectionPluginDisplayName = "Header injection";
-    public const string ProviderPluginId = PluginIds.AnthropicProvider;
-    public const string ProviderPluginDisplayName = "Anthropic provider";
+    public const string CommonProvidersPluginId = PluginIds.CommonProviders;
+    public const string CommonProvidersPluginDisplayName = "Common providers";
     private static readonly Regex ProviderIdPattern = new("^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
     private static readonly Regex HeaderNamePattern = new("^[!#$%&'*+\\-.^_`|~0-9A-Za-z]+$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
@@ -26,25 +24,22 @@ public sealed class PluginManager : IDisposable
     private readonly PluginRuntimeLimits _limits;
     private readonly string _installedRoot;
     private readonly string _previousRoot;
-    private readonly string _bundledDirectory;
     private readonly string _headerInjectionBundledDirectory;
-    private readonly string _providerPluginBundledDirectory;
+    private readonly string _commonProvidersBundledDirectory;
     private readonly string _statePath;
     private PluginStateDocument _state;
     private Dictionary<string, PluginRuntime> _runtimes = new(StringComparer.OrdinalIgnoreCase);
     private Dictionary<string, string> _loadErrors = new(StringComparer.OrdinalIgnoreCase);
-    private string _bundledStartupError = string.Empty;
     private string _headerInjectionStartupError = string.Empty;
-    private string _providerPluginStartupError = string.Empty;
+    private string _commonProvidersStartupError = string.Empty;
     private bool _initialized;
     private bool _disposed;
 
     public PluginManager(
         SettingsStore settings,
         PluginRuntimeLimits? limits = null,
-        string? bundledDirectory = null,
         string? headerInjectionBundledDirectory = null,
-        string? providerPluginBundledDirectory = null)
+        string? commonProvidersBundledDirectory = null)
     {
         _settings = settings;
         _limits = limits?.Clone() ?? new PluginRuntimeLimits();
@@ -53,46 +48,22 @@ public sealed class PluginManager : IDisposable
         _installedRoot = Path.Combine(pluginsRoot, "installed");
         _previousRoot = Path.Combine(pluginsRoot, "previous");
         _statePath = Path.Combine(DataDirectory, "plugins.json");
-        _bundledDirectory = bundledDirectory ?? Path.Combine(AppContext.BaseDirectory, "plugins", BundledPluginId);
         _headerInjectionBundledDirectory = headerInjectionBundledDirectory ?? Path.Combine(AppContext.BaseDirectory, "plugins", HeaderInjectionPluginId);
-        _providerPluginBundledDirectory = providerPluginBundledDirectory ?? Path.Combine(AppContext.BaseDirectory, "plugins", ProviderPluginId);
+        _commonProvidersBundledDirectory = commonProvidersBundledDirectory ?? Path.Combine(AppContext.BaseDirectory, "plugins", CommonProvidersPluginId);
         Logs = new PluginLogStore(DataDirectory);
         _state = LoadState();
         Initialize();
     }
 
     public static bool IsBundledPlugin(string id) =>
-        id.Equals(BundledPluginId, StringComparison.OrdinalIgnoreCase) ||
         id.Equals(HeaderInjectionPluginId, StringComparison.OrdinalIgnoreCase) ||
-        id.Equals(ProviderPluginId, StringComparison.OrdinalIgnoreCase);
+        id.Equals(CommonProvidersPluginId, StringComparison.OrdinalIgnoreCase);
 
     public string DataDirectory { get; }
     public PluginLogStore Logs { get; }
     public string InstalledRoot => _installedRoot;
     public PluginRuntimeLimits Limits => _limits.Clone();
     public event EventHandler? Changed;
-
-    public bool BundledPluginInstalled
-    {
-        get
-        {
-            lock (_gate)
-            {
-                return _state.Plugins.Any(p => p.Id.Equals(BundledPluginId, StringComparison.OrdinalIgnoreCase));
-            }
-        }
-    }
-
-    public string BundledStartupError
-    {
-        get
-        {
-            lock (_gate)
-            {
-                return _bundledStartupError;
-            }
-        }
-    }
 
     public bool HeaderInjectionPluginInstalled
     {
@@ -116,24 +87,24 @@ public sealed class PluginManager : IDisposable
         }
     }
 
-    public bool ProviderPluginInstalled
+    public bool CommonProvidersPluginInstalled
     {
         get
         {
             lock (_gate)
             {
-                return _state.Plugins.Any(p => p.Id.Equals(ProviderPluginId, StringComparison.OrdinalIgnoreCase));
+                return _state.Plugins.Any(p => p.Id.Equals(CommonProvidersPluginId, StringComparison.OrdinalIgnoreCase));
             }
         }
     }
 
-    public string ProviderPluginStartupError
+    public string CommonProvidersStartupError
     {
         get
         {
             lock (_gate)
             {
-                return _providerPluginStartupError;
+                return _commonProvidersStartupError;
             }
         }
     }
@@ -149,12 +120,11 @@ public sealed class PluginManager : IDisposable
             }
 
             _initialized = true;
-            changed = SeedOrUpdateBundledLocked();
-            changed |= SeedOrUpdateHeaderInjectionLocked();
-            changed |= SeedOrUpdateProviderPluginLocked();
+            changed = SeedOrUpdateHeaderInjectionLocked();
+            changed |= SeedOrUpdateCommonProvidersLocked();
 
             var settings = _settings.Current;
-            if ((_state.BundledPluginSeeded && settings.LegacyInjectSessionHeader is not null) ||
+            if (settings.LegacyInjectSessionHeader is not null ||
                 (_state.HeaderInjectionPluginSeeded &&
                  (settings.LegacyOverrideUserAgent is not null ||
                   settings.LegacyUserAgent is not null ||
@@ -164,11 +134,8 @@ public sealed class PluginManager : IDisposable
                 {
                     _settings.Update(s =>
                     {
-                        if (_state.BundledPluginSeeded)
-                        {
-                            s.LegacyInjectSessionHeader = null;
-                        }
-
+                        // Session injection is now a registry plugin; the old built-in toggle is obsolete.
+                        s.LegacyInjectSessionHeader = null;
                         if (_state.HeaderInjectionPluginSeeded)
                         {
                             s.LegacyOverrideUserAgent = null;
@@ -183,13 +150,6 @@ public sealed class PluginManager : IDisposable
                 }
             }
 
-            if (_state.BundledPluginSeeded &&
-                !_state.Plugins.Any(p => p.Id.Equals(BundledPluginId, StringComparison.OrdinalIgnoreCase)))
-            {
-                Logs.Write("info", BundledPluginId, string.Empty, string.Empty, "startup",
-                    "The bundled OpenCode Go Visual Studio Adaptor is not installed. Restore it from the Plugins page if clients need x-opencode-session.");
-            }
-
             if (_state.HeaderInjectionPluginSeeded &&
                 !_state.Plugins.Any(p => p.Id.Equals(HeaderInjectionPluginId, StringComparison.OrdinalIgnoreCase)))
             {
@@ -197,11 +157,11 @@ public sealed class PluginManager : IDisposable
                     "The bundled Header injection plugin is not installed. Restore it from the Plugins page if provider requests need User-Agent or stream usage defaults.");
             }
 
-            if (_state.ProviderPluginSeeded &&
-                !_state.Plugins.Any(p => p.Id.Equals(ProviderPluginId, StringComparison.OrdinalIgnoreCase)))
+            if (_state.CommonProvidersPluginSeeded &&
+                !_state.Plugins.Any(p => p.Id.Equals(CommonProvidersPluginId, StringComparison.OrdinalIgnoreCase)))
             {
-                Logs.Write("info", ProviderPluginId, string.Empty, string.Empty, "startup",
-                    "The bundled Anthropic provider plugin is not installed. Restore it from the Plugins page if the Add Provider dialog should offer Anthropic.");
+                Logs.Write("info", CommonProvidersPluginId, string.Empty, string.Empty, "startup",
+                    "The bundled Common providers plugin is not installed. Restore it from the Plugins page if the Add Provider dialog should offer Anthropic and the common providers.");
             }
 
             RebuildRuntimesLocked();
@@ -253,6 +213,69 @@ public sealed class PluginManager : IDisposable
 
             return list;
         }
+    }
+
+    /// <summary>Returns metadata for the bundled plugins even when they are not installed.</summary>
+    public IReadOnlyList<BundledPluginInfo> GetBundledPlugins()
+    {
+        lock (_gate)
+        {
+            var result = new List<BundledPluginInfo>(2);
+            AddBundledPluginInfoLocked(
+                result,
+                PluginIds.HeaderInjection,
+                HeaderInjectionPluginDisplayName,
+                PluginKinds.Transform,
+                _headerInjectionBundledDirectory,
+                _headerInjectionStartupError);
+            AddBundledPluginInfoLocked(
+                result,
+                PluginIds.CommonProviders,
+                CommonProvidersPluginDisplayName,
+                PluginKinds.Provider,
+                _commonProvidersBundledDirectory,
+                _commonProvidersStartupError);
+            return result;
+        }
+    }
+
+    private void AddBundledPluginInfoLocked(
+        List<BundledPluginInfo> result,
+        string fallbackId,
+        string fallbackName,
+        string fallbackKind,
+        string directory,
+        string startupError)
+    {
+        PluginManifest? manifest = null;
+        var error = startupError;
+        try
+        {
+            manifest = PluginPackageReader.ReadFromDirectory(directory, "bundled").Manifest;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
+        {
+            if (string.IsNullOrEmpty(error))
+            {
+                error = ex.Message;
+            }
+        }
+
+        var id = manifest?.Id ?? fallbackId;
+        var installed = FindLocked(id);
+        result.Add(new BundledPluginInfo
+        {
+            Id = id,
+            Name = manifest?.Name ?? fallbackName,
+            Version = manifest?.Version ?? installed?.Version ?? string.Empty,
+            Description = manifest?.Description ?? string.Empty,
+            Publisher = manifest?.Publisher ?? string.Empty,
+            Homepage = manifest?.Homepage ?? string.Empty,
+            Kind = manifest?.Kind ?? fallbackKind,
+            Installed = installed is not null,
+            Enabled = installed?.Enabled ?? false,
+            StartupError = error,
+        });
     }
 
     public PluginInstallPreview Inspect(PluginPackage package)
@@ -336,64 +359,6 @@ public sealed class PluginManager : IDisposable
         return GetStatuses().First(s => s.Config.Id.Equals(manifest.Id, StringComparison.OrdinalIgnoreCase));
     }
 
-    public void InstallBundledPlugin()
-    {
-        PluginPackage package;
-        try
-        {
-            package = PluginPackageReader.ReadFromDirectory(_bundledDirectory, "bundled");
-        }
-        catch (Exception ex)
-        {
-            throw new PluginInstallException($"The bundled plugin could not be read from '{_bundledDirectory}': {ex.Message}", ex);
-        }
-
-        var bundleExists = false;
-        var restoreChanged = false;
-        lock (_gate)
-        {
-            ThrowIfDisposed();
-            var existing = FindLocked(BundledPluginId);
-            if (existing is not null)
-            {
-                PluginVersion.TryParse(existing.Version, out var existingVersion);
-                PluginVersion.TryParse(package.Manifest.Version, out var bundledVersion);
-                if (bundledVersion.CompareTo(existingVersion) <= 0)
-                {
-                    throw new PluginInstallException($"The bundled {BundledPluginId} {package.Manifest.Version} is already installed.");
-                }
-            }
-
-            CommitInstallLocked(package, package.Manifest, existing);
-            _state.BundledPluginSeeded = true;
-            _bundledStartupError = string.Empty;
-            SaveStateLocked();
-            bundleExists = true;
-        }
-
-        if (bundleExists)
-        {
-            try
-            {
-                if (_settings.Current.LegacyInjectSessionHeader is not null)
-                {
-                    _settings.Update(s => s.LegacyInjectSessionHeader = null);
-                }
-            }
-            catch
-            {
-                // Setting migration is best effort once the package is installed.
-            }
-
-            restoreChanged = true;
-        }
-
-        if (restoreChanged)
-        {
-            Changed?.Invoke(this, EventArgs.Empty);
-        }
-    }
-
     public void InstallBundledHeaderPlugin()
     {
         PluginPackage package;
@@ -444,17 +409,17 @@ public sealed class PluginManager : IDisposable
         }
     }
 
-    public void InstallBundledProviderPlugin()
+    public void InstallBundledCommonProvidersPlugin()
     {
         PluginPackage package;
         try
         {
-            package = ReadBundledProviderPackage();
+            package = ReadBundledCommonProvidersPackage();
         }
         catch (Exception ex)
         {
             throw new PluginInstallException(
-                $"The bundled Anthropic provider plugin could not be read from '{_providerPluginBundledDirectory}': {ex.Message}",
+                $"The bundled Common providers plugin could not be read from '{_commonProvidersBundledDirectory}': {ex.Message}",
                 ex);
         }
 
@@ -464,20 +429,20 @@ public sealed class PluginManager : IDisposable
             lock (_gate)
             {
                 ThrowIfDisposed();
-                var existing = FindLocked(ProviderPluginId);
+                var existing = FindLocked(CommonProvidersPluginId);
                 if (existing is not null)
                 {
                     PluginVersion.TryParse(existing.Version, out var existingVersion);
                     PluginVersion.TryParse(package.Manifest.Version, out var bundledVersion);
                     if (bundledVersion.CompareTo(existingVersion) <= 0)
                     {
-                        throw new PluginInstallException($"The bundled {ProviderPluginId} {package.Manifest.Version} is already installed.");
+                        throw new PluginInstallException($"The bundled {CommonProvidersPluginId} {package.Manifest.Version} is already installed.");
                     }
                 }
 
                 CommitInstallLocked(package, package.Manifest, existing);
-                _state.ProviderPluginSeeded = true;
-                _providerPluginStartupError = string.Empty;
+                _state.CommonProvidersPluginSeeded = true;
+                _commonProvidersStartupError = string.Empty;
                 SaveStateLocked();
                 changed = true;
             }
@@ -909,6 +874,8 @@ public sealed class PluginManager : IDisposable
 
             entry.Version = previousVersion;
             entry.ComponentSha256 = previousPackage.ComponentSha256;
+            entry.SourceKind = previousPackage.SourceKind;
+            entry.SourceLocation = previousPackage.SourceLocation;
             entry.ApprovedPermissions = previousPackage.Manifest.Permissions.ToList();
             try
             {
@@ -1033,86 +1000,6 @@ public sealed class PluginManager : IDisposable
         {
             try { runtime.Retire(); } catch { /* ignore */ }
         }
-    }
-
-    private bool SeedOrUpdateBundledLocked()
-    {
-        var changed = false;
-        var bundledExists = FindLocked(BundledPluginId) is not null;
-
-        if (!_state.BundledPluginSeeded)
-        {
-            try
-            {
-                var package = PluginPackageReader.ReadFromDirectory(_bundledDirectory, "bundled");
-                if (!package.Manifest.Id.Equals(BundledPluginId, StringComparison.OrdinalIgnoreCase))
-                {
-                    throw new PluginPackageException($"Bundled package id '{package.Manifest.Id}' does not match '{BundledPluginId}'.");
-                }
-
-                var enabled = _settings.Current.LegacyInjectSessionHeader ?? true;
-                var seededEntry = new InstalledPlugin
-                {
-                    Id = package.Manifest.Id,
-                    Version = package.Manifest.Version,
-                    Enabled = enabled,
-                    AllProviders = package.Manifest.DefaultProviderIds is null,
-                    ProviderIds = package.Manifest.DefaultProviderIds?.ToList() ?? new List<string>(),
-                    ApprovedPermissions = package.Manifest.Permissions.ToList(),
-                    SourceKind = "bundled",
-                    SourceLocation = _bundledDirectory,
-                    ComponentSha256 = package.ComponentSha256,
-                    InstalledAtUtc = DateTimeOffset.UtcNow,
-                    UpdatedAtUtc = DateTimeOffset.UtcNow,
-                };
-
-                CommitInstallFilesLocked(package, seededEntry, existing: null);
-                _state.Plugins.Add(seededEntry);
-                _state.BundledPluginSeeded = true;
-                _bundledStartupError = string.Empty;
-                Logs.Write("info", package.Manifest.Id, package.Manifest.Version, string.Empty, "install",
-                    $"Installed bundled plugin '{package.Manifest.Name}'{(enabled ? string.Empty : " (disabled by migrated settings)")}.");
-                SaveStateLocked();
-                changed = true;
-                bundledExists = true;
-            }
-            catch (Exception ex)
-            {
-                _bundledStartupError = $"Bundled plugin '{BundledPluginId}' could not be installed from '{_bundledDirectory}': {ex.Message}";
-                Logs.Write("error", BundledPluginId, string.Empty, string.Empty, "install", _bundledStartupError);
-                changed = true;
-            }
-        }
-        else if (bundledExists)
-        {
-            try
-            {
-                var entry = FindLocked(BundledPluginId)!;
-                var package = PluginPackageReader.ReadFromDirectory(_bundledDirectory, "bundled");
-                PluginVersion.TryParse(entry.Version, out var installedVersion);
-                PluginVersion.TryParse(package.Manifest.Version, out var bundledVersion);
-                if (package.Manifest.Id.Equals(BundledPluginId, StringComparison.OrdinalIgnoreCase))
-                {
-                    if (bundledVersion.CompareTo(installedVersion) > 0)
-                    {
-                        CommitInstallLocked(package, package.Manifest, entry, preserveEnabledState: true);
-                        changed = true;
-                    }
-                    else if (bundledVersion.CompareTo(installedVersion) == 0)
-                    {
-                        changed |= RefreshBundledDisplayMetadataLocked(entry, package);
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                _bundledStartupError = $"The bundled plugin update could not be applied: {ex.Message}";
-                Logs.Write("error", BundledPluginId, string.Empty, string.Empty, "update", _bundledStartupError);
-                changed = true;
-            }
-        }
-
-        return changed;
     }
 
     private PluginPackage ReadBundledHeaderPackage()
@@ -1252,65 +1139,108 @@ public sealed class PluginManager : IDisposable
         return changed;
     }
 
-    private PluginPackage ReadBundledProviderPackage()
+    private PluginPackage ReadBundledCommonProvidersPackage()
     {
-        var package = PluginPackageReader.ReadFromDirectory(_providerPluginBundledDirectory, "bundled");
-        if (!package.Manifest.Id.Equals(ProviderPluginId, StringComparison.OrdinalIgnoreCase))
+        var package = PluginPackageReader.ReadFromDirectory(_commonProvidersBundledDirectory, "bundled");
+        if (!package.Manifest.Id.Equals(CommonProvidersPluginId, StringComparison.OrdinalIgnoreCase))
         {
             throw new PluginPackageException(
-                $"Bundled package id '{package.Manifest.Id}' does not match '{ProviderPluginId}'.");
+                $"Bundled package id '{package.Manifest.Id}' does not match '{CommonProvidersPluginId}'.");
         }
 
         if (package.Manifest.Kind != PluginKinds.Provider)
         {
             throw new PluginPackageException(
-                $"Bundled package '{ProviderPluginId}' must declare kind \"{PluginKinds.Provider}\".");
+                $"Bundled package '{CommonProvidersPluginId}' must declare kind \"{PluginKinds.Provider}\".");
         }
 
         return package;
     }
 
-    private bool SeedOrUpdateProviderPluginLocked()
+    private bool SeedOrUpdateCommonProvidersLocked()
     {
         var changed = false;
-        var exists = FindLocked(ProviderPluginId) is not null;
 
-        if (!_state.ProviderPluginSeeded)
+        // Older app versions bundled a standalone Anthropic provider plugin. Anthropic is now
+        // part of Common providers, so retire that seeded plugin and its files during upgrade.
+        var legacyAnthropic = FindLocked(PluginIds.LegacyAnthropicProvider);
+        if (legacyAnthropic is not null &&
+            legacyAnthropic.SourceKind.Equals("bundled", StringComparison.OrdinalIgnoreCase))
+        {
+            _state.Plugins.Remove(legacyAnthropic);
+            SaveStateLocked();
+            TryDeleteDirectory(InstalledRootFor(legacyAnthropic.Id));
+            TryDeleteDirectory(PreviousRootFor(legacyAnthropic.Id));
+            Logs.Write("info", legacyAnthropic.Id, legacyAnthropic.Version, string.Empty, "migration",
+                "Removed the legacy bundled Anthropic provider plugin; Anthropic is now included in bundled Common providers.");
+            changed = true;
+        }
+
+        var exists = FindLocked(CommonProvidersPluginId) is not null;
+        if (!_state.CommonProvidersPluginSeeded)
         {
             try
             {
-                var package = ReadBundledProviderPackage();
-                var seededEntry = new InstalledPlugin
-                {
-                    Id = package.Manifest.Id,
-                    Version = package.Manifest.Version,
-                    Enabled = true,
-                    AllProviders = true,
-                    ProviderIds = new List<string>(),
-                    ApprovedPermissions = new List<string>(),
-                    Settings = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
-                    SourceKind = "bundled",
-                    SourceLocation = _providerPluginBundledDirectory,
-                    ComponentSha256 = package.ComponentSha256,
-                    InstalledAtUtc = DateTimeOffset.UtcNow,
-                    UpdatedAtUtc = DateTimeOffset.UtcNow,
-                };
-
+                var package = ReadBundledCommonProvidersPackage();
                 ValidateRuntimeLocked(package.Manifest, package);
-                CommitInstallFilesLocked(package, seededEntry, existing: null);
-                _state.Plugins.Add(seededEntry);
-                _state.ProviderPluginSeeded = true;
-                _providerPluginStartupError = string.Empty;
-                Logs.Write("info", package.Manifest.Id, package.Manifest.Version, string.Empty, "install",
-                    $"Installed bundled plugin '{package.Manifest.Name}'.");
+                var existing = FindLocked(CommonProvidersPluginId);
+                if (existing is null)
+                {
+                    var seededEntry = new InstalledPlugin
+                    {
+                        Id = package.Manifest.Id,
+                        Version = package.Manifest.Version,
+                        Enabled = true,
+                        AllProviders = package.Manifest.DefaultProviderIds is null,
+                        ProviderIds = package.Manifest.DefaultProviderIds?.ToList() ?? new List<string>(),
+                        ApprovedPermissions = package.Manifest.Permissions.ToList(),
+                        Settings = PluginSettings.Merge(package.Manifest, null),
+                        SourceKind = "bundled",
+                        SourceLocation = _commonProvidersBundledDirectory,
+                        ComponentSha256 = package.ComponentSha256,
+                        InstalledAtUtc = DateTimeOffset.UtcNow,
+                        UpdatedAtUtc = DateTimeOffset.UtcNow,
+                    };
+
+                    CommitInstallFilesLocked(package, seededEntry, existing: null);
+                    _state.Plugins.Add(seededEntry);
+                    Logs.Write("info", package.Manifest.Id, package.Manifest.Version, string.Empty, "install",
+                        $"Installed bundled plugin '{package.Manifest.Name}'.");
+                }
+                else
+                {
+                    PluginVersion.TryParse(existing.Version, out var installedVersion);
+                    PluginVersion.TryParse(package.Manifest.Version, out var bundledVersion);
+                    if (bundledVersion.CompareTo(installedVersion) > 0)
+                    {
+                        CommitInstallLocked(package, package.Manifest, existing, preserveEnabledState: true);
+                    }
+                    else if (bundledVersion.CompareTo(installedVersion) == 0)
+                    {
+                        changed |= RefreshBundledDisplayMetadataLocked(existing, package);
+                        if (!existing.SourceKind.Equals("bundled", StringComparison.OrdinalIgnoreCase) ||
+                            !existing.SourceLocation.Equals(_commonProvidersBundledDirectory, StringComparison.OrdinalIgnoreCase) ||
+                            !existing.ComponentSha256.Equals(package.ComponentSha256, StringComparison.OrdinalIgnoreCase))
+                        {
+                            existing.SourceKind = "bundled";
+                            existing.SourceLocation = _commonProvidersBundledDirectory;
+                            existing.ComponentSha256 = package.ComponentSha256;
+                            existing.UpdatedAtUtc = DateTimeOffset.UtcNow;
+                            changed = true;
+                        }
+                    }
+                }
+
+                _state.CommonProvidersPluginSeeded = true;
+                _commonProvidersStartupError = string.Empty;
                 SaveStateLocked();
                 changed = true;
             }
             catch (Exception ex)
             {
-                _providerPluginStartupError =
-                    $"Bundled plugin '{ProviderPluginId}' could not be installed from '{_providerPluginBundledDirectory}': {ex.Message}";
-                Logs.Write("error", ProviderPluginId, string.Empty, string.Empty, "install", _providerPluginStartupError);
+                _commonProvidersStartupError =
+                    $"Bundled plugin '{CommonProvidersPluginId}' could not be installed from '{_commonProvidersBundledDirectory}': {ex.Message}";
+                Logs.Write("error", CommonProvidersPluginId, string.Empty, string.Empty, "install", _commonProvidersStartupError);
                 changed = true;
             }
         }
@@ -1318,8 +1248,8 @@ public sealed class PluginManager : IDisposable
         {
             try
             {
-                var entry = FindLocked(ProviderPluginId)!;
-                var package = ReadBundledProviderPackage();
+                var entry = FindLocked(CommonProvidersPluginId)!;
+                var package = ReadBundledCommonProvidersPackage();
                 PluginVersion.TryParse(entry.Version, out var installedVersion);
                 PluginVersion.TryParse(package.Manifest.Version, out var bundledVersion);
                 if (bundledVersion.CompareTo(installedVersion) > 0)
@@ -1334,8 +1264,8 @@ public sealed class PluginManager : IDisposable
             }
             catch (Exception ex)
             {
-                _providerPluginStartupError = $"The bundled Anthropic provider plugin update could not be applied: {ex.Message}";
-                Logs.Write("error", ProviderPluginId, string.Empty, string.Empty, "update", _providerPluginStartupError);
+                _commonProvidersStartupError = $"The bundled Common providers plugin update could not be applied: {ex.Message}";
+                Logs.Write("error", CommonProvidersPluginId, string.Empty, string.Empty, "update", _commonProvidersStartupError);
                 changed = true;
             }
         }

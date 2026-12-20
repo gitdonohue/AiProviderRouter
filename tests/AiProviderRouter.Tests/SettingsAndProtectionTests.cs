@@ -25,7 +25,24 @@ public class SettingsAndProtectionTests
         Assert.Null(settings.LegacyUserAgent);
         Assert.Null(settings.LegacyInjectStreamUsageOption);
         Assert.False(settings.DeveloperMode);
+        Assert.False(settings.AutoUpdatePlugins);
         Assert.True(File.Exists(store.FilePath));
+    }
+
+    [Fact]
+    public void Automatic_plugin_updates_setting_roundtrips()
+    {
+        using var temp = new TempDirectory();
+        var store = new SettingsStore(temp.Path);
+        Assert.False(store.Current.AutoUpdatePlugins);
+
+        store.Update(settings => settings.AutoUpdatePlugins = true);
+        Assert.True(store.Current.AutoUpdatePlugins);
+        Assert.True(new SettingsStore(temp.Path).Current.AutoUpdatePlugins);
+
+        var clone = store.Current;
+        clone.AutoUpdatePlugins = false;
+        Assert.True(store.Current.AutoUpdatePlugins);
     }
 
     [Fact]
