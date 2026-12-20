@@ -2,11 +2,14 @@
 
 AiProvider Router supports local plugins implemented as **WebAssembly components** whose interface is described by a **WIT** contract. Plugins transform outgoing provider requests and incoming responses without running native code in the router process.
 
-The first bundled plugin, `opencode-go-session`, replaces the old built-in `x-opencode-session` injection. It is enabled for the `opencode-go` provider on new installations and is migrated from the previous `Inject x-opencode-session` setting on upgrade.
+Two first-party plugins ship with the app:
+
+- **OpenCode Go Visual Studio Adaptor** (`plugins/opencode-go-session`, Rust): replaces the old built-in `x-opencode-session` injection. It is enabled for the `opencode-go` provider on new installations and is migrated from the previous `Inject x-opencode-session` setting on upgrade.
+- **Header injection** (`plugins/header-injection`, **C# compiled to WASM**): owns the old Settings card for `User-Agent` override/value and `stream_options.include_usage` on streaming Chat Completions requests. It applies to all providers by default, and its options are edited on the Plugins page. The old built-in settings are migrated into this plugin's configuration on first startup.
 
 ## Contract
 
-The canonical contract is [`wit/http-transform.wit`](../wit/http-transform.wit), package `aiproviderrouter:plugins@0.1.0`.
+The canonical plugin interface contract is [`wit/plugin-interface.wit`](../wit/plugin-interface.wit), package `aiproviderrouter:plugins@0.1.0`.
 
 A plugin component exports `aiproviderrouter:plugins/transform@0.1.0`:
 
@@ -20,6 +23,12 @@ The component imports `aiproviderrouter:plugins/host@0.1.0`:
 ```wit
 log: func(level: level, message: string);
 random-u64: func() -> u64;
+```
+
+It may also import `aiproviderrouter:plugins/config@0.1.0` to read its manifest-declared settings:
+
+```wit
+get: func(key: string) -> option<string>;
 ```
 
 The host invokes `transform` for hooks listed in the manifest:
@@ -65,6 +74,35 @@ Each package contains `plugin.json`, the component `.wasm` named by the manifest
 }
 ```
 
+A plugin can declare editable settings. The manifest describes their controls; values are stored per installed plugin in `plugins.json` and exposed to the component through `config.get`:
+
+```json
+"settings": [
+  {
+    "key": "override-user-agent",
+    "label": "Override User-Agent",
+    "description": "When off, forward the client's value, falling back to User-Agent value if absent.",
+    "type": "bool",
+    "default": "true"
+  },
+  {
+    "key": "user-agent",
+    "label": "User-Agent value",
+    "type": "string",
+    "default": "AiProviderRouter/1.0 (Visual Studio Copilot)",
+    "placeholder": "AiProviderRouter/1.0 (Visual Studio Copilot)",
+    "maxLength": 200,
+    "required": true,
+    "visibleWhen": "override-user-agent=true"
+  }
+]
+```
+
+- `type` is `bool` or `string`; defaults must match the type.
+- `visibleWhen` references another `bool` setting as `key=true` / `key=false`.
+- `required` string values are enforced when visible. Strings reject control characters and enforce `maxLength`.
+- Open **Plugins → Header injection → Settings** to edit the migrated User-Agent and streaming-usage options.
+
 - `id` must be lowercase letters, digits or dashes (1–64 characters). It is stable across updates.
 - `version` must be semantic versioning (`1.2.3`, optional `-pre.release` and `+build`).
 - `apiVersion` must currently be `0.1.0`.
@@ -100,8 +138,8 @@ Plugins cannot change the upstream URL, HTTP method, API path, hop-by-hop header
 - Enabled plugins are compiled once per installed version with [Wasmtime](https://github.com/bytecodealliance/wasmtime-dotnet) 51.0.2. A Wasmtime `Store` per plugin serializes calls into its component instance and preserves plugin state (for example Responses API affinity) across requests.
 - Each request pins its pipeline to the runtimes that were loaded when it started. Installing, updating, disabling or removing a plugin retires old runtimes only after in-flight requests release their leases.
 - Outgoing hooks run in the Plugins page order; incoming response hooks run in reverse order so layered transforms unwind symmetrically.
-- Defaults per pipeline: 60,000,000 fuel units and a 2-second wall-clock limit per hook, 64 MiB linear memory, 16 MiB body payload limit, 200 headers, 32 KiB per header value and 128 KiB total headers. Exceeding a limit fails the request closed.
-- Components must not import WASI or any host interface other than `aiproviderrouter:plugins/host@0.1.0`. Plugins needing filesystem, network, environment or subprocess access are rejected at load time because those capabilities are not provided.
+- Defaults per pipeline: 500,000,000 fuel units and a 2-second wall-clock limit per hook, 64 MiB linear memory, 16 MiB body payload limit, 200 headers, 32 KiB per header value and 128 KiB total headers. Exceeding a limit fails the request closed.
+- Components must only import the router host interfaces and—when needed by a language runtime, as with the C# component—WASI Preview 2. The host links Wasmtime's WASI Preview 2 functions against a minimal store configuration: no preopened directories, no arguments, no environment, no sockets/HTTP, and stdout/stderr captured into the plugin log store. Rust plugins are built without WASI imports; filesystem/network access is not provided by the router.
 - A trap, fuel exhaustion, timeout or memory-limit failure quarantines that runtime. Matching requests keep failing closed until the plugin is disabled/re-enabled, updated or the app restarts.
 - Plugins can still log any payload their permissions expose. Do not grant a plugin more access than it needs.
 
@@ -132,14 +170,15 @@ Installing is staged and validated before it changes the active state:
 
 If the bundled plugin is missing, the Plugins page shows a warning and a **Restore bundled** action. Uninstalling it is allowed; it is not recreated until the user restores it.
 
-### Current migration from built-in session injection
+### Current migration from built-in session and header injection
 
 On first startup with plugin support:
 
 - `Inject x-opencode-session = On` (or no previous setting) seeds the bundled `opencode-go-session` plugin **enabled**.
 - `Inject x-opencode-session = Off` seeds it **disabled**.
-- The legacy setting is removed from `settings.json`; subsequent state is controlled only from **Plugins → OpenCode Go Visual Studio Adaptor**.
-- The old Core resolver has been removed. If the plugin is missing, disabled, uninstalled or fails to load, no silent built-in session injection occurs.
+- `Override User-Agent`, `User-Agent` and `Request token usage on streaming calls` seed the bundled `header-injection` plugin's `override-user-agent`, `user-agent` and `inject-stream-usage` settings. Missing legacy values use the plugin manifest defaults.
+- Legacy keys are removed from `settings.json`; subsequent state is controlled only from **Plugins** (provider filters, enable/disable, order, per-plugin Settings).
+- The old Core session resolver and built-in User-Agent/stream-usage code have been removed. If a bundled plugin is missing, disabled, uninstalled or fails to load, no silent built-in fallback occurs.
 
 ## Developer mode and plugin logs
 
@@ -147,28 +186,40 @@ Enable **Settings → Developer mode** to reveal the plugin log viewer:
 
 - Filter by plugin and level (`debug`, `info`, `warn`, `error`).
 - Pause/resume live refresh, clear logs (including rotated files), or open the log folder.
-- Entries include timestamp, plugin id/version, connected request id, hook and message.
+- Entries include timestamp, plugin id/version, connected request id, hook and message. WASI stdout/stderr from components (for example the C# runtime's error output) is captured into the same log with the plugin identity.
 - The host import is rate-limited to 100 messages per plugin per second, truncates messages to 2,000 characters, keeps the newest 2,000 entries in memory for the UI and rotates the on-disk JSONL file at 2 MiB (two rotated files retained).
 - Activity request details and CSV export also show which plugin versions ran, hook call counts, duration and whether output was modified.
 
 ## Building a plugin
 
-WIT bindings are language-neutral. The bundled plugin and test fixture are written in Rust:
+WIT bindings are language-neutral. The app ships plugins built two ways:
+
+### C# compiled to WASM (`Header injection`)
+
+- Project: [`plugins/header-injection/HeaderInjection.csproj`](../plugins/header-injection/HeaderInjection.csproj)
+- Source: [`plugins/header-injection/Plugin.cs`](../plugins/header-injection/Plugin.cs)
+- Output: [`plugins/header-injection/header-injection.wasm`](../plugins/header-injection/header-injection.wasm)
+
+It targets `net11.0` / `wasi-wasm` with `BytecodeAlliance.Componentize.DotNet.Wasm.SDK` (componentize-dotnet + NativeAOT-LLVM + wit-bindgen) and imports the C# runtime bindings for `config.get`. A `NuGet.config` in the plugin folder adds the `dotnet-experimental` feed required by the toolchain. `HeaderInjection.csproj` copies the published component to `header-injection.wasm` after publish.
+
+The C# runtime imports WASI Preview 2 (`wasi:io`, `wasi:cli`, `wasi:filesystem/types`, `wasi:clocks`, `wasi:random`, ...). That is why `PluginRuntime` links the router's host imports alongside Wasmtime's WASI Preview 2 definitions and gives each store a minimal WASI configuration (no filesystem preopens, args or environment; stdout/stderr become plugin log entries).
+
+### Rust (`OpenCode Go Visual Studio Adaptor` and test fixture)
 
 - Crate: [`plugins/opencode-go-session`](../plugins/opencode-go-session)
 - Fixture: [`tests/fixtures/plugins/test-transform`](../tests/fixtures/plugins/test-transform)
 
-The components target `wasm32-unknown-unknown` and are wrapped with `wasm-tools component new`; this emits a self-contained component with no WASI imports (Rust's `wasm32-wasip2` target imports WASI 0.2 resources that the .NET Wasmtime embedding cannot satisfy).
+The Rust components target `wasm32-unknown-unknown` and are wrapped with `wasm-tools component new`; this emits self-contained components with no WASI imports, so they do not depend on a WASI host context.
 
-Prerequisites for rebuilding (not needed for normal `dotnet build` / `dotnet test`):
+Prerequisites for rebuilding (not needed for normal `dotnet build` / `dotnet test`, because the compiled `.wasm` files are committed):
 
 ```powershell
 rustup target add wasm32-unknown-unknown
 cargo install wasm-tools --locked
-pwsh -File tools/build-plugins.ps1
+dotnet run --file tools/build-plugins.cs
 ```
 
-The script checks that generated components have no `wasi:` imports and reports their SHA-256. Commit the rebuilt `.wasm` alongside source and manifest changes. The normal .NET build copies the bundled plugin from `plugins/opencode-go-session/` into every app/test output.
+The tool builds the C# component, builds/wraps both Rust components, checks the expected imports/exports, verifies Rust components have no `wasi:` imports, and reports each SHA-256. It also requires the componentize-dotnet NuGet packages (restored from `nuget.org` and the `dotnet-experimental` feed). Commit the rebuilt `.wasm` alongside source and manifest changes. The normal .NET build copies both bundled plugins into every app/test output.
 
 ## Future distribution (not yet implemented)
 

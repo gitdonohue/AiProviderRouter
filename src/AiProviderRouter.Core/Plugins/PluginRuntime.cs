@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text;
 using Wasmtime;
 using Wasmtime.Components;
 
@@ -7,7 +8,7 @@ namespace AiProviderRouter.Core.Plugins;
 /// <summary>Resource limits applied to every Wasmtime store and hook invocation.</summary>
 public sealed class PluginRuntimeLimits
 {
-    public long FuelPerHook { get; set; } = 60_000_000;
+    public long FuelPerHook { get; set; } = 500_000_000;
     public int HookTimeoutMs { get; set; } = 2_000;
     public long MaxMemoryBytes { get; set; } = 64L * 1024 * 1024;
     public uint MaxTableElements { get; set; } = 100_000;
@@ -30,10 +31,12 @@ public sealed class PluginRuntimeLimits
 public sealed class PluginRuntime : IDisposable
 {
     private const string HostInterfaceName = "aiproviderrouter:plugins/host@0.1.0";
+    private const string ConfigInterfaceName = "aiproviderrouter:plugins/config@0.1.0";
     private const string TransformInterfaceName = "aiproviderrouter:plugins/transform@0.1.0";
 
     private readonly PluginRuntimeLimits _limits;
     private readonly PluginLogStore _logs;
+    private readonly Dictionary<string, string> _configuration;
     private readonly Engine _engine;
     private readonly Component _component;
     private readonly Store _store;
@@ -59,7 +62,8 @@ public sealed class PluginRuntime : IDisposable
         PluginManifest manifest,
         byte[] componentBytes,
         PluginRuntimeLimits limits,
-        PluginLogStore logs)
+        PluginLogStore logs,
+        IReadOnlyDictionary<string, string>? configuration = null)
     {
         Id = id;
         Name = name;
@@ -67,6 +71,9 @@ public sealed class PluginRuntime : IDisposable
         Manifest = manifest.Clone();
         _limits = limits.Clone();
         _logs = logs;
+        _configuration = configuration is null
+            ? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            : configuration.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase);
 
         try
         {
@@ -86,6 +93,9 @@ public sealed class PluginRuntime : IDisposable
                 instances: _limits.MaxInstances,
                 tables: _limits.MaxTables,
                 memories: _limits.MaxMemories);
+            _store.SetWasiConfiguration(new WasiConfiguration()
+                .WithStandardOutputCallback(bytes => OnGuestOutput("info", bytes))
+                .WithStandardErrorCallback(bytes => OnGuestOutput("warn", bytes)));
             _store.Fuel = (ulong)Math.Max(1, _limits.FuelPerHook);
             _store.SetEpochDeadline(1);
             _store.SetEpochDeadlineCallback(OnEpochDeadline);
@@ -94,11 +104,22 @@ public sealed class PluginRuntime : IDisposable
             _store.Fuel = 200_000_000;
 
             _linker = new ComponentLinker(_engine);
+            // The C# component runtime imports WASI Preview 2. Wasmtime provides the interface
+            // definitions, while the store's minimal WASI configuration has no preopened
+            // directories, arguments or environment and routes stdout/stderr into plugin logs.
+            _linker.AddWasiPreview2();
             using (var root = _linker.Root())
-            using (var host = root.AddInstance(HostInterfaceName))
             {
-                host.DefineFunction("log", OnHostLog);
-                host.DefineFunction("random-u64", OnHostRandomU64);
+                using (var host = root.AddInstance(HostInterfaceName))
+                {
+                    host.DefineFunction("log", OnHostLog);
+                    host.DefineFunction("random-u64", OnHostRandomU64);
+                }
+
+                using (var configHost = root.AddInstance(ConfigInterfaceName))
+                {
+                    configHost.DefineFunction("get", OnHostConfigGet);
+                }
             }
 
             _instance = _linker.Instantiate(_store, _component);
@@ -346,6 +367,42 @@ public sealed class PluginRuntime : IDisposable
         catch
         {
             // Logging failures must never unwind through native frames.
+        }
+    }
+
+    private void OnHostConfigGet(ReadOnlySpan<ComponentValue> arguments, Span<ComponentValue> results)
+    {
+        if (results.Length == 0)
+        {
+            return;
+        }
+
+        if (arguments.Length == 0 || arguments[0].Kind != ComponentValueKind.String)
+        {
+            results[0] = ComponentValue.None();
+            return;
+        }
+
+        var key = arguments[0].AsString();
+        results[0] = _configuration.TryGetValue(key, out var value)
+            ? ComponentValue.Some(ComponentValue.String(value))
+            : ComponentValue.None();
+    }
+
+    private void OnGuestOutput(string level, ReadOnlySpan<byte> bytes)
+    {
+        try
+        {
+            var text = Encoding.UTF8.GetString(bytes).Trim();
+            if (text.Length > 0)
+            {
+                _logs.Write(level, Id, Version, Volatile.Read(ref _activeRequestId), Volatile.Read(ref _activeHook),
+                    "WASI output: " + text);
+            }
+        }
+        catch
+        {
+            // A logging failure must never escape into native Wasmtime frames.
         }
     }
 

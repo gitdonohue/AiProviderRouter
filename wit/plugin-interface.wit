@@ -96,6 +96,12 @@ interface host {
   random-u64: func() -> u64;
 }
 
+/// Per-plugin configuration supplied by the router from the installed plugin's settings.
+/// Keys are declared by `settings` in the plugin manifest.
+interface config {
+  get: func(key: string) -> option<string>;
+}
+
 interface transform {
   use types.{request-context, http-message, outcome};
 
@@ -110,5 +116,6 @@ interface transform {
 
 world plugin {
   import host;
+  import config;
   export transform;
 }

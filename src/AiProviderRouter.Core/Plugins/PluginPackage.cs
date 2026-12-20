@@ -204,6 +204,7 @@ public static class PluginPackageReader
         manifest.Homepage = (manifest.Homepage ?? string.Empty).Trim();
         manifest.Hooks = manifest.Hooks?.Select(h => (h ?? string.Empty).Trim().ToLowerInvariant()).ToList() ?? new List<string>();
         manifest.Permissions = manifest.Permissions?.Select(p => (p ?? string.Empty).Trim().ToLowerInvariant()).ToList() ?? new List<string>();
+        manifest.Settings ??= new List<PluginSettingDefinition>();
 
         if (manifest.SchemaVersion != PluginContract.ManifestSchemaVersion)
         {
@@ -303,6 +304,8 @@ public static class PluginPackageReader
             throw new PluginPackageException("Response hooks require at least one response.* permission.");
         }
 
+        ValidateSettings(manifest);
+
         if (manifest.DefaultProviderIds is not null)
         {
             manifest.DefaultProviderIds = manifest.DefaultProviderIds
@@ -368,6 +371,109 @@ public static class PluginPackageReader
             SourceKind = sourceKind,
             SourceLocation = sourceLocation,
         };
+    }
+
+    private static void ValidateSettings(PluginManifest manifest)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var setting in manifest.Settings)
+        {
+            if (setting is null)
+            {
+                throw new PluginPackageException("Plugin settings must not contain null entries.");
+            }
+
+            setting.Key = (setting.Key ?? string.Empty).Trim().ToLowerInvariant();
+            setting.Type = (setting.Type ?? string.Empty).Trim().ToLowerInvariant();
+            setting.Label = (setting.Label ?? string.Empty).Trim();
+            setting.Description = (setting.Description ?? string.Empty).Trim();
+            setting.DefaultValue = setting.DefaultValue ?? string.Empty;
+            setting.Placeholder = (setting.Placeholder ?? string.Empty).Trim();
+            setting.VisibleWhen = (setting.VisibleWhen ?? string.Empty).Trim();
+
+            if (!IdPattern.IsMatch(setting.Key))
+            {
+                throw new PluginPackageException($"Setting key '{setting.Key}' must be lowercase letters, digits or dashes.");
+            }
+
+            if (!seen.Add(setting.Key))
+            {
+                throw new PluginPackageException($"Duplicate plugin setting key '{setting.Key}'.");
+            }
+
+            if (setting.Label.Length is < 1 or > 100 || ContainsLineBreakOrControl(setting.Label))
+            {
+                throw new PluginPackageException($"Setting '{setting.Key}' needs a single-line label of 1-100 characters.");
+            }
+
+            if (setting.Description.Length > 1000)
+            {
+                throw new PluginPackageException($"Setting '{setting.Key}' description must be at most 1000 characters.");
+            }
+
+            if (setting.Type is not ("bool" or "string"))
+            {
+                throw new PluginPackageException($"Setting '{setting.Key}' has unsupported type '{setting.Type}'; use bool or string.");
+            }
+
+            if (setting.Type == "bool")
+            {
+                setting.MaxLength = 0;
+                setting.Required = false;
+                if (!bool.TryParse(setting.DefaultValue.Trim(), out var parsedDefault))
+                {
+                    throw new PluginPackageException($"Boolean setting '{setting.Key}' needs a true/false default.");
+                }
+
+                setting.DefaultValue = parsedDefault ? "true" : "false";
+            }
+            else
+            {
+                if (setting.MaxLength is < 1 or > 2000)
+                {
+                    throw new PluginPackageException($"String setting '{setting.Key}' needs maxLength between 1 and 2000.");
+                }
+
+                if (setting.DefaultValue.Length > setting.MaxLength ||
+                    setting.DefaultValue.Any(c => c is '\r' or '\n' or '\0' || char.IsControl(c)))
+                {
+                    throw new PluginPackageException($"Setting '{setting.Key}' has an invalid default value.");
+                }
+            }
+
+            if (setting.Placeholder.Length > 200 || ContainsLineBreakOrControl(setting.Placeholder))
+            {
+                throw new PluginPackageException($"Setting '{setting.Key}' placeholder must be a single line of at most 200 characters.");
+            }
+        }
+
+        foreach (var setting in manifest.Settings)
+        {
+            if (setting.VisibleWhen.Length == 0)
+            {
+                continue;
+            }
+
+            if (!PluginSettings.TryParseVisibility(setting, out var dependencyKey, out _))
+            {
+                throw new PluginPackageException($"Setting '{setting.Key}' has an invalid visibleWhen rule; use another bool setting in the form key=true.");
+            }
+
+            if (dependencyKey.Equals(setting.Key, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new PluginPackageException($"Setting '{setting.Key}' cannot depend on itself.");
+            }
+
+            var dependency = manifest.Settings.FirstOrDefault(s => s.Key.Equals(dependencyKey, StringComparison.OrdinalIgnoreCase))
+                ?? throw new PluginPackageException($"Setting '{setting.Key}' references unknown setting '{dependencyKey}'.");
+            if (dependency.Type != "bool")
+            {
+                throw new PluginPackageException($"Setting '{setting.Key}' can only depend on a bool setting.");
+            }
+
+            PluginSettings.TryParseVisibility(setting, out _, out var expected);
+            setting.VisibleWhen = $"{dependency.Key}={(expected ? "true" : "false")}";
+        }
     }
 
     private static void RequireReadBeforeWrite(PluginManifest manifest, string write, string read)

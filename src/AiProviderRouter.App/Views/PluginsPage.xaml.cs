@@ -53,8 +53,19 @@ public sealed partial class PluginsPage : Page
                 BundledWarning.Message = "OpenCode Go clients will not receive x-opencode-session until the bundled plugin is installed and enabled for that provider.";
             }
 
-            ErrorInfoBar.IsOpen = !string.IsNullOrEmpty(startupError) && !missingBundled;
-            ErrorInfoBar.Message = startupError;
+            var headerStartupError = Services.Plugins.HeaderInjectionStartupError;
+            var missingHeader = !Services.Plugins.HeaderInjectionPluginInstalled;
+            HeaderInjectionWarning.IsOpen = missingHeader;
+            HeaderInjectionWarning.Message = missingHeader && !string.IsNullOrEmpty(headerStartupError)
+                ? headerStartupError
+                : "Outgoing provider calls will not receive the configured User-Agent override or stream usage option until this plugin is installed and enabled.";
+
+            ErrorInfoBar.IsOpen =
+                (!string.IsNullOrEmpty(startupError) && !missingBundled) ||
+                (!string.IsNullOrEmpty(headerStartupError) && !missingHeader);
+            ErrorInfoBar.Message = string.Join(
+                Environment.NewLine,
+                new[] { startupError, headerStartupError }.Where(message => !string.IsNullOrEmpty(message)));
 
             PluginList.Children.Clear();
             var statuses = Services.Plugins.GetStatuses();
@@ -193,6 +204,17 @@ public sealed partial class PluginsPage : Page
             });
         }
 
+        if (manifest is { Settings.Count: > 0 })
+        {
+            info.Children.Add(new TextBlock
+            {
+                Text = "Settings: " + SettingSummary(config, manifest),
+                FontSize = 12,
+                Foreground = ThemeHelper.GetBrush("SecondaryTextBrush"),
+                TextWrapping = TextWrapping.Wrap,
+            });
+        }
+
         var hooks = manifest?.Hooks ?? new List<string>();
         info.Children.Add(new TextBlock
         {
@@ -273,6 +295,13 @@ public sealed partial class PluginsPage : Page
             HorizontalAlignment = HorizontalAlignment.Right,
         };
 
+        if (manifest is { Settings.Count: > 0 })
+        {
+            var settingsButton = MakeSmallButton("\uE713", "Settings", "Configure plugin settings", config.Id);
+            settingsButton.Click += SettingsButton_Click;
+            buttonRow.Children.Add(settingsButton);
+        }
+
         var providersButton = MakeSmallButton("\uE716", "Providers", "Configure providers", config.Id);
         providersButton.Click += ProvidersButton_Click;
         buttonRow.Children.Add(providersButton);
@@ -308,6 +337,30 @@ public sealed partial class PluginsPage : Page
 
         card.Child = grid;
         return card;
+    }
+
+    private static string SettingSummary(InstalledPlugin config, PluginManifest manifest)
+    {
+        var effective = manifest.Settings.ToDictionary(
+            definition => definition.Key,
+            definition => config.Settings.TryGetValue(definition.Key, out var configured) ? configured : definition.DefaultValue,
+            StringComparer.OrdinalIgnoreCase);
+        var parts = new List<string>();
+        foreach (var definition in manifest.Settings)
+        {
+            var value = effective[definition.Key];
+            if (!PluginSettings.IsVisible(definition, effective))
+            {
+                continue;
+            }
+
+            var display = definition.Type == "bool"
+                ? (bool.TryParse(value, out var flag) && flag ? "On" : "Off")
+                : (value.Length > 48 ? value[..48] + "…" : value);
+            parts.Add($"{definition.Label}: {display}");
+        }
+
+        return parts.Count == 0 ? "none" : string.Join(" · ", parts);
     }
 
     private static string ProviderFilterLabel(InstalledPlugin config)
@@ -615,6 +668,163 @@ public sealed partial class PluginsPage : Page
         catch (Exception ex)
         {
             await ShowErrorAsync("Could not install bundled plugin", ex.Message);
+        }
+    }
+
+    private async void InstallBundledHeader_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            await Task.Run(Services.Plugins.InstallBundledHeaderPlugin);
+            Render();
+            App.Current.MainWindow?.ShowToast("Bundled Header injection plugin installed");
+        }
+        catch (Exception ex)
+        {
+            await ShowErrorAsync("Could not install bundled Header injection plugin", ex.Message);
+        }
+    }
+
+    private async void SettingsButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string id })
+        {
+            return;
+        }
+
+        var status = Services.Plugins.GetStatuses().FirstOrDefault(s => s.Config.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
+        if (status?.Manifest is not { Settings.Count: > 0 } manifest)
+        {
+            return;
+        }
+
+        var config = status.Config;
+        var panel = new StackPanel { Width = 480, Spacing = 16 };
+        var containers = new Dictionary<string, FrameworkElement>(StringComparer.OrdinalIgnoreCase);
+        var valueGetters = new Dictionary<string, Func<string>>(StringComparer.OrdinalIgnoreCase);
+        var boolControls = new Dictionary<string, ToggleSwitch>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var definition in manifest.Settings)
+        {
+            var current = config.Settings.TryGetValue(definition.Key, out var configured)
+                ? configured
+                : definition.DefaultValue;
+
+            var section = new StackPanel { Spacing = 4 };
+            section.Children.Add(new TextBlock
+            {
+                Text = definition.Label,
+                FontSize = 14,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ThemeHelper.GetBrush("PrimaryTextBrush"),
+                TextWrapping = TextWrapping.Wrap,
+            });
+
+            if (!string.IsNullOrWhiteSpace(definition.Description))
+            {
+                section.Children.Add(new TextBlock
+                {
+                    Text = definition.Description,
+                    FontSize = 12.5,
+                    Foreground = ThemeHelper.GetBrush("SecondaryTextBrush"),
+                    TextWrapping = TextWrapping.Wrap,
+                });
+            }
+
+            if (definition.Type == "bool")
+            {
+                var isOn = bool.TryParse(current, out var parsed) && parsed;
+                var toggle = new ToggleSwitch
+                {
+                    IsOn = isOn,
+                    OnContent = "On",
+                    OffContent = "Off",
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    Margin = new Thickness(0, 4, 0, 0),
+                };
+                AutomationProperties.SetName(toggle, definition.Label);
+                boolControls[definition.Key] = toggle;
+                valueGetters[definition.Key] = () => toggle.IsOn ? "true" : "false";
+                section.Children.Add(toggle);
+            }
+            else
+            {
+                var box = new TextBox
+                {
+                    Text = current,
+                    PlaceholderText = definition.Placeholder,
+                    MaxLength = definition.MaxLength > 0 ? definition.MaxLength : 200,
+                    Margin = new Thickness(0, 4, 0, 0),
+                };
+                AutomationProperties.SetName(box, definition.Label);
+                valueGetters[definition.Key] = () => box.Text ?? string.Empty;
+                section.Children.Add(box);
+            }
+
+            containers[definition.Key] = section;
+            panel.Children.Add(section);
+        }
+
+        void UpdateVisibility()
+        {
+            foreach (var definition in manifest.Settings)
+            {
+                var visible = true;
+                if (PluginSettings.TryParseVisibility(definition, out var dependencyKey, out var expected) &&
+                    boolControls.TryGetValue(dependencyKey, out var dependency))
+                {
+                    visible = dependency.IsOn == expected;
+                }
+
+                if (containers.TryGetValue(definition.Key, out var container))
+                {
+                    container.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+                }
+            }
+        }
+
+        foreach (var toggle in boolControls.Values)
+        {
+            toggle.Toggled += (_, _) => UpdateVisibility();
+        }
+
+        UpdateVisibility();
+
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Title = $"Settings for {status.Name}",
+            Content = new ScrollViewer
+            {
+                Content = panel,
+                MaxHeight = 520,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            },
+            PrimaryButtonText = "Save",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+        };
+
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+        {
+            return;
+        }
+
+        var values = valueGetters.ToDictionary(pair => pair.Key, pair => pair.Value(), StringComparer.OrdinalIgnoreCase);
+        foreach (var definition in manifest.Settings.Where(setting => setting.Type == "string"))
+        {
+            values[definition.Key] = (values.GetValueOrDefault(definition.Key) ?? string.Empty).Trim();
+        }
+        try
+        {
+            await Task.Run(() => Services.Plugins.SetSettings(id, values));
+            Render();
+            App.Current.MainWindow?.ShowToast($"{status.Name} settings saved");
+        }
+        catch (Exception ex)
+        {
+            await ShowErrorAsync($"Could not save {status.Name} settings", ex.Message);
         }
     }
 

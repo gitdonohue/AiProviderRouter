@@ -74,6 +74,114 @@ public class PluginPackageTests
         Assert.Throws<PluginPackageException>(() => PluginPackageReader.ValidateManifest(manifest));
     }
 
+    public static IEnumerable<object[]> InvalidSettingDefinitions()
+    {
+        yield return new object[] { "bad key", (Action<PluginManifest>)(m => m.Settings[0].Key = "Bad Key") };
+        yield return new object[] { "duplicate key", (Action<PluginManifest>)(m => m.Settings.Add(new PluginSettingDefinition { Key = "flag", Label = "Again", Type = "bool", DefaultValue = "true" })) };
+        yield return new object[] { "unknown type", (Action<PluginManifest>)(m => m.Settings[0].Type = "number") };
+        yield return new object[] { "bad bool default", (Action<PluginManifest>)(m => m.Settings[0].DefaultValue = "yes") };
+        yield return new object[] { "string max length", (Action<PluginManifest>)(m => m.Settings[1].MaxLength = 0) };
+        yield return new object[] { "long string default", (Action<PluginManifest>)(m => m.Settings[1].MaxLength = 3) };
+        yield return new object[] { "newline default", (Action<PluginManifest>)(m => m.Settings[1].DefaultValue = "a\nb") };
+        yield return new object[] { "bad visibility rule", (Action<PluginManifest>)(m => m.Settings[1].VisibleWhen = "flag") };
+        yield return new object[] { "unknown visibility dependency", (Action<PluginManifest>)(m => m.Settings[1].VisibleWhen = "missing=true") };
+        yield return new object[] { "self visibility", (Action<PluginManifest>)(m => m.Settings[1].VisibleWhen = "text=true") };
+        yield return new object[] { "non-bool visibility", (Action<PluginManifest>)(m => m.Settings[1].VisibleWhen = "text=true") };
+        yield return new object[] { "invalid visibility value", (Action<PluginManifest>)(m => m.Settings[1].VisibleWhen = "flag=maybe") };
+    }
+
+    [Fact]
+    public void Settings_definitions_are_normalized_and_roundtrip_in_the_manifest()
+    {
+        var manifest = ValidManifest();
+        manifest.Settings = new List<PluginSettingDefinition>
+        {
+            new()
+            {
+                Key = "flag",
+                Label = "Enable thing",
+                Description = "A boolean.",
+                Type = "BOOL",
+                DefaultValue = "TRUE",
+            },
+            new()
+            {
+                Key = "text",
+                Label = "Text value",
+                Type = "string",
+                DefaultValue = "hello",
+                MaxLength = 20,
+                Required = true,
+                VisibleWhen = "flag=true",
+            },
+        };
+
+        var normalized = PluginPackageReader.ValidateManifest(manifest);
+        Assert.Equal("bool", normalized.Settings[0].Type);
+        Assert.Equal("true", normalized.Settings[0].DefaultValue);
+        Assert.Equal(0, normalized.Settings[0].MaxLength);
+        Assert.Equal("flag=true", normalized.Settings[1].VisibleWhen);
+        Assert.True(normalized.Settings[1].Required);
+
+        var json = Encoding.UTF8.GetString(PluginPackageReader.ReadManifestBytes(normalized));
+        Assert.Contains("\"default\": \"true\"", json);
+        var reread = PluginPackageReader.ReadManifest(Encoding.UTF8.GetBytes(json));
+        Assert.Equal(2, reread.Settings.Count);
+        Assert.Equal("text", reread.Settings[1].Key);
+        Assert.Equal("flag=true", reread.Settings[1].VisibleWhen);
+
+        var values = PluginSettings.Merge(reread, null, new Dictionary<string, string> { ["text"] = "custom" });
+        Assert.Equal("true", values["flag"]);
+        Assert.Equal("custom", values["text"]);
+    }
+
+    [Theory]
+    [MemberData(nameof(InvalidSettingDefinitions))]
+    public void Invalid_setting_definitions_are_rejected(string label, Action<PluginManifest> mutate)
+    {
+        _ = label;
+        var manifest = ValidManifest();
+        manifest.Settings = new List<PluginSettingDefinition>
+        {
+            new() { Key = "flag", Label = "Flag", Type = "bool", DefaultValue = "true", MaxLength = 0 },
+            new() { Key = "text", Label = "Text", Type = "string", DefaultValue = "hello", MaxLength = 20, VisibleWhen = "flag=true" },
+        };
+        mutate(manifest);
+        Assert.Throws<PluginPackageException>(() => PluginPackageReader.ValidateManifest(manifest));
+    }
+
+    [Fact]
+    public void Settings_values_enforce_types_visibility_and_required_fields()
+    {
+        var manifest = ValidManifest();
+        manifest.Settings = new List<PluginSettingDefinition>
+        {
+            new() { Key = "flag", Label = "Flag", Type = "bool", DefaultValue = "true", MaxLength = 0 },
+            new() { Key = "text", Label = "Text value", Type = "string", DefaultValue = "hello", MaxLength = 10, Required = true, VisibleWhen = "flag=true" },
+        };
+        manifest = PluginPackageReader.ValidateManifest(manifest);
+
+        var defaults = PluginSettings.Merge(manifest);
+        Assert.Equal("true", defaults["flag"]);
+        Assert.Equal("hello", defaults["text"]);
+
+        var hidden = PluginSettings.Merge(manifest, null, new Dictionary<string, string> { ["flag"] = "false", ["text"] = string.Empty });
+        Assert.Equal(string.Empty, hidden["text"]);
+
+        var required = Assert.Throws<PluginSettingsException>(() =>
+            PluginSettings.Merge(manifest, null, new Dictionary<string, string> { ["flag"] = "true", ["text"] = "  " }));
+        Assert.Contains("required", required.Message, StringComparison.OrdinalIgnoreCase);
+
+        Assert.Throws<PluginSettingsException>(() =>
+            PluginSettings.Merge(manifest, null, new Dictionary<string, string> { ["flag"] = "maybe" }));
+        Assert.Throws<PluginSettingsException>(() =>
+            PluginSettings.Merge(manifest, null, new Dictionary<string, string> { ["text"] = "line1\nline2" }));
+        Assert.Throws<PluginSettingsException>(() =>
+            PluginSettings.Merge(manifest, null, new Dictionary<string, string> { ["text"] = new string('x', 11) }));
+        Assert.Throws<PluginSettingsException>(() =>
+            PluginSettings.Merge(manifest, null, new Dictionary<string, string> { ["unknown"] = "x" }, rejectUnknown: true));
+    }
+
     [Fact]
     public void Component_header_must_be_a_component_not_a_core_module()
     {

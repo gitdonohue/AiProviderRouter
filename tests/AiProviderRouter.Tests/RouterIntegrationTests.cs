@@ -173,10 +173,13 @@ public class RouterIntegrationTests
             {
                 s.Port = port;
                 s.Providers[0].BaseUrl = upstream.BaseUrl;
-                s.UserAgent = "TestRouter/1.0 (integration-test)";
             });
             var metrics = new MetricsStore(temp.Path);
             var plugins = new PluginManager(settings);
+            plugins.SetSettings(PluginManager.HeaderInjectionPluginId, new Dictionary<string, string>
+            {
+                [HeaderInjectionSettingKeys.UserAgent] = "TestRouter/1.0 (integration-test)",
+            });
             var server = new RouterServer(settings, metrics, plugins);
             await server.StartAsync(port);
             var client = new HttpClient

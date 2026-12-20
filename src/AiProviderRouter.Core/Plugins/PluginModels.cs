@@ -68,6 +68,54 @@ public static class PluginPermissions
     };
 }
 
+/// <summary>One user-configurable value advertised by a plugin manifest.</summary>
+public sealed class PluginSettingDefinition
+{
+    public string Key { get; set; } = string.Empty;
+    public string Label { get; set; } = string.Empty;
+    public string Description { get; set; } = string.Empty;
+
+    /// <summary>Either "bool" or "string".</summary>
+    public string Type { get; set; } = "bool";
+
+    [JsonPropertyName("default")]
+    public string DefaultValue { get; set; } = string.Empty;
+
+    public string Placeholder { get; set; } = string.Empty;
+    public int MaxLength { get; set; } = 200;
+    public bool Required { get; set; }
+
+    /// <summary>Optional visibility rule such as "override-user-agent=true" referencing a bool setting.</summary>
+    public string VisibleWhen { get; set; } = string.Empty;
+
+    public PluginSettingDefinition Clone() => new()
+    {
+        Key = Key,
+        Label = Label,
+        Description = Description,
+        Type = Type,
+        DefaultValue = DefaultValue,
+        Placeholder = Placeholder,
+        MaxLength = MaxLength,
+        Required = Required,
+        VisibleWhen = VisibleWhen,
+    };
+}
+
+public static class HeaderInjectionSettingKeys
+{
+    public const string OverrideUserAgent = "override-user-agent";
+    public const string UserAgent = "user-agent";
+    public const string InjectStreamUsage = "inject-stream-usage";
+}
+
+/// <summary>Well-known ids for the plugins shipped with the app.</summary>
+public static class PluginIds
+{
+    public const string OpenCodeGoSession = "opencode-go-session";
+    public const string HeaderInjection = "header-injection";
+}
+
 /// <summary>The immutable description of a plugin package (`plugin.json`).</summary>
 public sealed class PluginManifest
 {
@@ -82,6 +130,7 @@ public sealed class PluginManifest
     public string Homepage { get; set; } = string.Empty;
     public List<string> Hooks { get; set; } = new();
     public List<string> Permissions { get; set; } = new();
+    public List<PluginSettingDefinition> Settings { get; set; } = new();
 
     /// <summary>
     /// Default provider filter offered when the plugin is first installed. A missing/null list means
@@ -103,6 +152,7 @@ public sealed class PluginManifest
         Homepage = Homepage,
         Hooks = Hooks?.ToList() ?? new List<string>(),
         Permissions = Permissions?.ToList() ?? new List<string>(),
+        Settings = Settings?.Select(s => s.Clone()).ToList() ?? new List<PluginSettingDefinition>(),
         DefaultProviderIds = DefaultProviderIds?.ToList(),
     };
 }
@@ -116,6 +166,7 @@ public sealed class InstalledPlugin
     public bool AllProviders { get; set; }
     public List<string> ProviderIds { get; set; } = new();
     public List<string> ApprovedPermissions { get; set; } = new();
+    public Dictionary<string, string> Settings { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public string SourceKind { get; set; } = "local";
     public string SourceLocation { get; set; } = string.Empty;
     public string ComponentSha256 { get; set; } = string.Empty;
@@ -134,6 +185,9 @@ public sealed class InstalledPlugin
         AllProviders = AllProviders,
         ProviderIds = ProviderIds?.ToList() ?? new List<string>(),
         ApprovedPermissions = ApprovedPermissions?.ToList() ?? new List<string>(),
+        Settings = Settings is null
+            ? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            : Settings.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase),
         SourceKind = SourceKind,
         SourceLocation = SourceLocation,
         ComponentSha256 = ComponentSha256,
@@ -147,12 +201,14 @@ public sealed class PluginStateDocument
 {
     public int SchemaVersion { get; set; } = PluginContract.StateSchemaVersion;
     public bool BundledPluginSeeded { get; set; }
+    public bool HeaderInjectionPluginSeeded { get; set; }
     public List<InstalledPlugin> Plugins { get; set; } = new();
 
     public PluginStateDocument Clone() => new()
     {
         SchemaVersion = SchemaVersion,
         BundledPluginSeeded = BundledPluginSeeded,
+        HeaderInjectionPluginSeeded = HeaderInjectionPluginSeeded,
         Plugins = Plugins?.Select(p => p.Clone()).ToList() ?? new List<InstalledPlugin>(),
     };
 }
@@ -244,6 +300,14 @@ public sealed class PluginInstallException : Exception
 {
     public PluginInstallException(string message, Exception? innerException = null)
         : base(message, innerException)
+    {
+    }
+}
+
+public sealed class PluginSettingsException : Exception
+{
+    public PluginSettingsException(string message)
+        : base(message)
     {
     }
 }

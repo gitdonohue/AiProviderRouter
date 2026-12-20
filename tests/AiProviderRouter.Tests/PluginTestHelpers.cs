@@ -10,6 +10,28 @@ internal static class FixturePackages
     public static string BundledPluginDirectory =>
         Path.Combine(AppContext.BaseDirectory, "plugins", PluginManager.BundledPluginId);
 
+    public static string BundledHeaderInjectionDirectory =>
+        Path.Combine(AppContext.BaseDirectory, "plugins", PluginManager.HeaderInjectionPluginId);
+
+    public static PluginPackage HeaderInjection(string version = "0.1.0")
+    {
+        var directory = BundledHeaderInjectionDirectory;
+        var manifest = JsonSerializer.Deserialize<PluginManifest>(
+            File.ReadAllText(Path.Combine(directory, "plugin.json")),
+            JsonDefaults.Indented)!;
+        manifest.Version = version;
+        manifest = PluginPackageReader.ValidateManifest(manifest);
+        var bytes = File.ReadAllBytes(Path.Combine(directory, manifest.Component));
+        return new PluginPackage
+        {
+            Manifest = manifest,
+            ComponentBytes = bytes,
+            ComponentSha256 = PluginPackageReader.Sha256Hex(bytes),
+            SourceKind = "bundled",
+            SourceLocation = directory,
+        };
+    }
+
     public static PluginPackage TestTransform(Action<PluginManifest>? mutate = null, string version = "0.1.0", string? id = null)
     {
         var directory = Path.Combine(AppContext.BaseDirectory, "plugins", "test-transform");
@@ -68,10 +90,19 @@ internal static class FixturePackages
 
 internal sealed class PluginTestHost : IDisposable
 {
-    public PluginTestHost(PluginRuntimeLimits? limits = null, string? bundledDirectory = null)
+    public PluginTestHost(PluginRuntimeLimits? limits = null, string? bundledDirectory = null, bool seedHeaderInjection = false)
     {
         Temp = new TempDirectory();
         Settings = new SettingsStore(Temp.Path);
+        if (!seedHeaderInjection)
+        {
+            // Mark the bundled Header injection plugin as "already seeded" with no installed entry
+            // so isolated runtime/pipeline tests do not compile the C# WASM component on every host.
+            File.WriteAllText(
+                Path.Combine(Temp.Path, "plugins.json"),
+                """{"schemaVersion":1,"bundledPluginSeeded":false,"headerInjectionPluginSeeded":true,"plugins":[]}""");
+        }
+
         Plugins = new PluginManager(Settings, limits, bundledDirectory);
     }
 

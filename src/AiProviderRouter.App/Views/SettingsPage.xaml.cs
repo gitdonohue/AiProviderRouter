@@ -52,24 +52,12 @@ public sealed partial class SettingsPage : Page
             StartWithWindowsToggle.IsOn = settings.StartWithWindows;
         }
 
-        UserAgentToggle.IsOn = settings.OverrideUserAgent;
-        UserAgentBox.Text = settings.UserAgent;
-        UserAgentBox.IsEnabled = settings.OverrideUserAgent;
-        StreamUsageToggle.IsOn = settings.InjectStreamUsageOption;
         DeveloperModeToggle.IsOn = settings.DeveloperMode;
         DeveloperLogsPanel.Visibility = settings.DeveloperMode ? Visibility.Visible : Visibility.Collapsed;
         DataFolderText.Text = Services.DataDirectory;
         SaveStatusText.Text = string.Empty;
         PopulatePluginFilter();
         RefreshPluginLogs(force: true);
-    }
-
-    private void UserAgentToggle_Toggled(object sender, RoutedEventArgs e)
-    {
-        if (UserAgentBox is not null)
-        {
-            UserAgentBox.IsEnabled = UserAgentToggle.IsOn;
-        }
     }
 
     private void DeveloperModeToggle_Toggled(object sender, RoutedEventArgs e)
@@ -291,18 +279,6 @@ public sealed partial class SettingsPage : Page
         }
 
         var port = (int)Math.Round(portValue);
-        var userAgent = (UserAgentBox.Text ?? string.Empty).Trim();
-        if (UserAgentToggle.IsOn && userAgent.Length == 0)
-        {
-            await ShowErrorAsync("Invalid User-Agent", "Enter a User-Agent value, or turn off the User-Agent override.");
-            return;
-        }
-
-        if (userAgent.Contains('\n') || userAgent.Contains('\r') || userAgent.Length > 200)
-        {
-            await ShowErrorAsync("Invalid User-Agent", "User-Agent must be a single line of at most 200 characters.");
-            return;
-        }
 
         var wantStartWithWindows = StartWithWindowsToggle.IsOn;
         try
@@ -326,9 +302,6 @@ public sealed partial class SettingsPage : Page
                 s.Port = port;
                 s.StartRouterOnLaunch = StartOnLaunchToggle.IsOn;
                 s.StartWithWindows = wantStartWithWindows;
-                s.OverrideUserAgent = UserAgentToggle.IsOn;
-                s.UserAgent = userAgent.Length > 0 ? userAgent : s.UserAgent;
-                s.InjectStreamUsageOption = StreamUsageToggle.IsOn;
                 s.DeveloperMode = DeveloperModeToggle.IsOn;
             });
         }

@@ -126,18 +126,8 @@ public sealed class SettingsStore
             result.ActiveProviderId = result.FindProvider(result.ActiveProviderId)!.Id;
         }
 
-        if (string.IsNullOrWhiteSpace(result.UserAgent))
-        {
-            result.UserAgent = RouterSettings.DefaultUserAgent;
-        }
-        else
-        {
-            result.UserAgent = result.UserAgent.Trim();
-            if (result.UserAgent.Length > 200 || result.UserAgent.Any(c => c is '\r' or '\n'))
-            {
-                throw new ArgumentException("User-Agent must be a single line of at most 200 characters.", nameof(settings));
-            }
-        }
+        // Normalization of the old User-Agent values now happens when the bundled Header injection
+        // plugin consumes them during migration.
 
         return result;
     }

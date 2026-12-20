@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "header-injection",
+  "name": "Header injection",
+  "version": "0.1.0",
+  "description": "Applies configurable User-Agent and request token-usage defaults to outgoing provider calls. Previously built into Settings.",
+  "apiVersion": "0.1.0",
+  "component": "header-injection.wasm",
+  "publisher": "AiProvider Router",
+  "homepage": "https://github.com/gitdonohue/AiProviderRouter",
+  "hooks": [
+    "outgoing-request"
+  ],
+  "permissions": [
+    "request.headers.read",
+    "request.headers.write",
+    "request.body.read",
+    "request.body.write"
+  ],
+  "settings": [
+    {
+      "key": "override-user-agent",
+      "label": "Override User-Agent",
+      "description": "OpenCode Go asks clients to identify themselves with their own user agent instead of a generic SDK name. When off, the client's User-Agent is forwarded, falling back to the configured value if the client sent none.",
+      "type": "bool",
+      "default": "true"
+    },
+    {
+      "key": "user-agent",
+      "label": "User-Agent value",
+      "description": "Value used when overriding User-Agent, or when the client did not send one.",
+      "type": "string",
+      "default": "AiProviderRouter/1.0 (Visual Studio Copilot)",
+      "placeholder": "AiProviderRouter/1.0 (Visual Studio Copilot)",
+      "maxLength": 200,
+      "required": true,
+      "visibleWhen": "override-user-agent=true"
+    },
+    {
+      "key": "inject-stream-usage",
+      "label": "Request token usage on streaming calls",
+      "description": "Adds stream_options.include_usage=true to streaming Chat Completions requests that do not set it, so the upstream reports input, output and cached tokens in the final chunk. Turn this off if a custom provider rejects stream_options.",
+      "type": "bool",
+      "default": "true"
+    }
+  ]
+}

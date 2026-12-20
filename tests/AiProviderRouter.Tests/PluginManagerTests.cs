@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using AiProviderRouter.Core.Configuration;
+using AiProviderRouter.Core.Models;
 using AiProviderRouter.Core.Plugins;
 
 namespace AiProviderRouter.Tests;
@@ -13,23 +14,22 @@ public class PluginManagerTests
         return FixturePackages.ClonePackageDirectory(FixturePackages.Bundled(version), directory);
     }
 
-    private static bool HasPipeline(PluginManager manager, string provider)
+    private static string MakeHeaderBundleSource(string parent, string version = "0.1.0")
     {
-        using var pipeline = manager.AcquirePipeline(provider);
-        return !pipeline.IsEmpty;
+        var directory = Path.Combine(parent, "header-bundled-" + version);
+        return FixturePackages.ClonePackageDirectory(FixturePackages.HeaderInjection(version), directory);
     }
 
-    private static bool ResponseHooks(PluginManager manager, string provider)
+    private static List<string> PipelineNames(PluginManager manager, string provider)
     {
         using var pipeline = manager.AcquirePipeline(provider);
-        return pipeline.HasResponseHooks;
+        return pipeline.PluginNames.ToList();
     }
 
-    private static bool ProviderIsEmpty(PluginManager manager, string provider)
-    {
-        using var pipeline = manager.AcquirePipeline(provider);
-        return pipeline.IsEmpty;
-    }
+    private static bool HasPipeline(PluginManager manager, string provider) => PipelineNames(manager, provider).Count > 0;
+
+    private static PluginStatus Status(PluginManager manager, string id) =>
+        manager.GetStatuses().Single(status => status.Config.Id == id);
 
     private static void RewriteManifestVersion(string directory, string version)
     {
@@ -40,54 +40,183 @@ public class PluginManagerTests
     }
 
     [Fact]
-    public void Fresh_install_seeds_bundled_plugin_enabled_for_opencode_go()
+    public void Fresh_install_seeds_both_bundled_plugins()
     {
         using var temp = new TempDirectory();
         var settings = new SettingsStore(temp.Path);
         using var manager = new PluginManager(settings);
 
         Assert.Empty(manager.BundledStartupError);
+        Assert.Empty(manager.HeaderInjectionStartupError);
         Assert.True(manager.BundledPluginInstalled);
-        var status = Assert.Single(manager.GetStatuses());
-        Assert.Equal(PluginManager.BundledPluginId, status.Config.Id);
-        Assert.Equal("0.1.0", status.Config.Version);
-        Assert.True(status.Config.Enabled);
-        Assert.False(status.Config.AllProviders);
-        Assert.Equal(new[] { "opencode-go" }, status.Config.ProviderIds);
-        Assert.True(status.RuntimeReady);
-        Assert.Null(status.LoadError);
+        Assert.True(manager.HeaderInjectionPluginInstalled);
+
+        var statuses = manager.GetStatuses();
+        Assert.Equal(new[] { PluginManager.BundledPluginId, PluginManager.HeaderInjectionPluginId }, statuses.Select(s => s.Config.Id));
+
+        var session = statuses[0];
+        Assert.Equal("0.1.0", session.Config.Version);
+        Assert.True(session.Config.Enabled);
+        Assert.False(session.Config.AllProviders);
+        Assert.Equal(new[] { "opencode-go" }, session.Config.ProviderIds);
+        Assert.True(session.RuntimeReady);
+        Assert.Null(session.LoadError);
+        Assert.Equal(PluginManager.BundledPluginDisplayName, session.Name);
+
+        var header = statuses[1];
+        Assert.Equal("0.1.0", header.Config.Version);
+        Assert.True(header.Config.Enabled);
+        Assert.True(header.Config.AllProviders);
+        Assert.True(header.RuntimeReady);
+        Assert.Null(header.LoadError);
+        Assert.Equal(PluginManager.HeaderInjectionPluginDisplayName, header.Name);
+        Assert.Equal("true", header.Config.Settings[HeaderInjectionSettingKeys.OverrideUserAgent]);
+        Assert.Equal(RouterSettings.DefaultUserAgent, header.Config.Settings[HeaderInjectionSettingKeys.UserAgent]);
+        Assert.Equal("true", header.Config.Settings[HeaderInjectionSettingKeys.InjectStreamUsage]);
+
         Assert.True(File.Exists(Path.Combine(temp.Path, "plugins.json")));
         Assert.True(HasPipeline(manager, "opencode-go"));
-        Assert.True(ProviderIsEmpty(manager, "other-provider"));
+        Assert.Equal(new[] { "Header injection 0.1.0" }, PipelineNames(manager, "other-provider"));
     }
 
     [Fact]
-    public void Legacy_session_toggle_controls_initial_state_and_is_removed_from_settings()
+    public void Legacy_toggles_and_header_values_migrate_into_bundled_plugins_and_are_removed_from_settings()
     {
         using var temp = new TempDirectory();
         var initial = new SettingsStore(temp.Path);
-        initial.Update(s => s.LegacyInjectSessionHeader = false);
+        initial.Update(s =>
+        {
+            s.LegacyInjectSessionHeader = false;
+            s.LegacyOverrideUserAgent = false;
+            s.LegacyUserAgent = "MyAgent/2.0";
+            s.LegacyInjectStreamUsageOption = false;
+        });
         var node = JsonNode.Parse(File.ReadAllText(initial.FilePath))!.AsObject();
-        node["schemaVersion"] = 1;
+        node["schemaVersion"] = 2;
         File.WriteAllText(initial.FilePath, node.ToJsonString(JsonDefaults.Indented));
 
         var migratedSettings = new SettingsStore(temp.Path);
-        Assert.False(migratedSettings.Current.LegacyInjectSessionHeader);
         using var manager = new PluginManager(migratedSettings);
 
-        var status = Assert.Single(manager.GetStatuses());
-        Assert.False(status.Config.Enabled);
-        Assert.False(status.RuntimeReady);
-        Assert.False(manager.HasEnabledPluginFor("opencode-go"));
-        Assert.Null(migratedSettings.Current.LegacyInjectSessionHeader);
-        Assert.DoesNotContain("injectSessionHeader", File.ReadAllText(migratedSettings.FilePath), StringComparison.OrdinalIgnoreCase);
+        var session = Status(manager, PluginManager.BundledPluginId);
+        Assert.False(session.Config.Enabled);
+        Assert.False(session.RuntimeReady);
+
+        var header = Status(manager, PluginManager.HeaderInjectionPluginId);
+        Assert.True(header.Config.Enabled);
+        Assert.Equal("false", header.Config.Settings[HeaderInjectionSettingKeys.OverrideUserAgent]);
+        Assert.Equal("MyAgent/2.0", header.Config.Settings[HeaderInjectionSettingKeys.UserAgent]);
+        Assert.Equal("false", header.Config.Settings[HeaderInjectionSettingKeys.InjectStreamUsage]);
+        Assert.True(header.RuntimeReady);
+
+        // Header injection applies to every provider and remains active even with the session plugin off.
+        Assert.Equal(new[] { "Header injection 0.1.0" }, PipelineNames(manager, "opencode-go"));
+        Assert.Equal(new[] { "Header injection 0.1.0" }, PipelineNames(manager, "other-provider"));
+
+        var current = migratedSettings.Current;
+        Assert.Null(current.LegacyInjectSessionHeader);
+        Assert.Null(current.LegacyOverrideUserAgent);
+        Assert.Null(current.LegacyUserAgent);
+        Assert.Null(current.LegacyInjectStreamUsageOption);
+        var settingsText = File.ReadAllText(migratedSettings.FilePath);
+        Assert.DoesNotContain("injectSessionHeader", settingsText, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("overrideUserAgent", settingsText, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("\"userAgent\"", settingsText, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("injectStreamUsageOption", settingsText, StringComparison.OrdinalIgnoreCase);
 
         var state = JsonSerializer.Deserialize<PluginStateDocument>(File.ReadAllText(Path.Combine(temp.Path, "plugins.json")), JsonDefaults.Indented)!;
         Assert.True(state.BundledPluginSeeded);
-        Assert.False(Assert.Single(state.Plugins).Enabled);
+        Assert.True(state.HeaderInjectionPluginSeeded);
+        Assert.Equal(2, state.Plugins.Count);
+        Assert.False(state.Plugins.Single(p => p.Id == PluginManager.BundledPluginId).Enabled);
 
         manager.SetEnabled(PluginManager.BundledPluginId, true);
-        Assert.True(manager.GetStatuses().Single().RuntimeReady);
+        Assert.True(Status(manager, PluginManager.BundledPluginId).RuntimeReady);
+        Assert.Equal(
+            new[] { "OpenCode Go Visual Studio Adaptor 0.1.0", "Header injection 0.1.0" },
+            PipelineNames(manager, "opencode-go"));
+    }
+
+    [Fact]
+    public void Header_plugin_settings_can_be_updated_and_are_validated()
+    {
+        using var host = new PluginTestHost(seedHeaderInjection: true);
+        var id = PluginManager.HeaderInjectionPluginId;
+        Assert.Equal("true", Status(host.Plugins, id).Config.Settings[HeaderInjectionSettingKeys.OverrideUserAgent]);
+
+        host.Plugins.SetSettings(id, new Dictionary<string, string>
+        {
+            [HeaderInjectionSettingKeys.OverrideUserAgent] = "false",
+            [HeaderInjectionSettingKeys.UserAgent] = string.Empty,
+            [HeaderInjectionSettingKeys.InjectStreamUsage] = "false",
+        });
+
+        var status = Status(host.Plugins, id);
+        Assert.Equal("false", status.Config.Settings[HeaderInjectionSettingKeys.OverrideUserAgent]);
+        Assert.Equal(string.Empty, status.Config.Settings[HeaderInjectionSettingKeys.UserAgent]);
+        Assert.Equal("false", status.Config.Settings[HeaderInjectionSettingKeys.InjectStreamUsage]);
+        Assert.True(status.RuntimeReady);
+
+        var required = Assert.Throws<PluginInstallException>(() =>
+            host.Plugins.SetSettings(id, new Dictionary<string, string>
+            {
+                [HeaderInjectionSettingKeys.OverrideUserAgent] = "true",
+                [HeaderInjectionSettingKeys.UserAgent] = "   ",
+            }));
+        Assert.Contains("User-Agent value", required.Message);
+        Assert.Contains("required", required.Message, StringComparison.OrdinalIgnoreCase);
+
+        var invalidBool = Assert.Throws<PluginInstallException>(() =>
+            host.Plugins.SetSettings(id, new Dictionary<string, string>
+            {
+                [HeaderInjectionSettingKeys.InjectStreamUsage] = "maybe",
+            }));
+        Assert.Contains("true or false", invalidBool.Message);
+
+        var unknown = Assert.Throws<PluginInstallException>(() =>
+            host.Plugins.SetSettings(id, new Dictionary<string, string> { ["not-a-setting"] = "x" }));
+        Assert.Contains("Unknown setting", unknown.Message);
+
+        host.Plugins.SetSettings(id, new Dictionary<string, string>
+        {
+            [HeaderInjectionSettingKeys.OverrideUserAgent] = "true",
+            [HeaderInjectionSettingKeys.UserAgent] = "Agent/2.0",
+            [HeaderInjectionSettingKeys.InjectStreamUsage] = "true",
+        });
+        status = Status(host.Plugins, id);
+        Assert.Equal("Agent/2.0", status.Config.Settings[HeaderInjectionSettingKeys.UserAgent]);
+        Assert.True(status.RuntimeReady);
+    }
+
+    [Fact]
+    public void Header_plugin_update_on_startup_preserves_settings()
+    {
+        using var temp = new TempDirectory();
+        var bundleDir = MakeHeaderBundleSource(temp.Path, "0.1.0");
+        var settings = new SettingsStore(temp.Path);
+        var id = PluginManager.HeaderInjectionPluginId;
+        using (var first = new PluginManager(settings, headerInjectionBundledDirectory: bundleDir))
+        {
+            first.SetSettings(id, new Dictionary<string, string>
+            {
+                [HeaderInjectionSettingKeys.OverrideUserAgent] = "false",
+                [HeaderInjectionSettingKeys.UserAgent] = "CustomAgent/9.0",
+                [HeaderInjectionSettingKeys.InjectStreamUsage] = "false",
+            });
+        }
+
+        RewriteManifestVersion(bundleDir, "0.2.0");
+        using var second = new PluginManager(settings, headerInjectionBundledDirectory: bundleDir);
+        var status = Status(second, id);
+        Assert.Equal("0.2.0", status.Config.Version);
+        Assert.Equal("0.1.0", status.Config.PreviousVersion);
+        Assert.True(status.Config.Enabled);
+        Assert.True(status.Config.AllProviders);
+        Assert.Equal("false", status.Config.Settings[HeaderInjectionSettingKeys.OverrideUserAgent]);
+        Assert.Equal("CustomAgent/9.0", status.Config.Settings[HeaderInjectionSettingKeys.UserAgent]);
+        Assert.Equal("false", status.Config.Settings[HeaderInjectionSettingKeys.InjectStreamUsage]);
+        Assert.True(status.RuntimeReady);
+        Assert.True(status.HasPreviousVersion);
     }
 
     [Fact]
@@ -99,8 +228,8 @@ public class PluginManagerTests
         using var manager = new PluginManager(settings, bundledDirectory: bundleDir);
         var id = PluginManager.BundledPluginId;
         manager.SetProviders(id, allProviders: false, new[] { "openrouter" });
-        Assert.True(ResponseHooks(manager, "openrouter"));
-        Assert.True(ProviderIsEmpty(manager, "opencode-go"));
+        Assert.Contains("OpenCode Go Visual Studio Adaptor 0.1.0", PipelineNames(manager, "openrouter"));
+        Assert.Equal(new[] { "Header injection 0.1.0" }, PipelineNames(manager, "opencode-go"));
 
         var source02 = MakeBundleSource(temp.Path, "0.2.0");
         var package02 = PluginPackageReader.ReadFromDirectory(source02);
@@ -109,7 +238,7 @@ public class PluginManagerTests
         Assert.Empty(preview.AddedPermissions);
         manager.Install(package02);
 
-        var status = Assert.Single(manager.GetStatuses());
+        var status = Status(manager, id);
         Assert.Equal("0.2.0", status.Config.Version);
         Assert.True(status.Config.Enabled);
         Assert.Equal(new[] { "openrouter" }, status.Config.ProviderIds);
@@ -119,10 +248,10 @@ public class PluginManagerTests
         Assert.True(Directory.Exists(Path.Combine(temp.Path, "plugins", "installed", id, "0.2.0")));
         Assert.False(Directory.Exists(Path.Combine(temp.Path, "plugins", "installed", id, "0.1.0")));
         Assert.True(Directory.Exists(Path.Combine(temp.Path, "plugins", "previous", id, "0.1.0")));
-        Assert.True(ProviderIsEmpty(manager, "opencode-go"));
+        Assert.Equal(new[] { "Header injection 0.1.0" }, PipelineNames(manager, "opencode-go"));
 
         manager.Rollback(id);
-        status = Assert.Single(manager.GetStatuses());
+        status = Status(manager, id);
         Assert.Equal("0.1.0", status.Config.Version);
         Assert.Equal("0.2.0", status.Config.PreviousVersion);
         Assert.Equal(new[] { "openrouter" }, status.Config.ProviderIds);
@@ -130,14 +259,12 @@ public class PluginManagerTests
         Assert.True(Directory.Exists(Path.Combine(temp.Path, "plugins", "installed", id, "0.1.0")));
         Assert.True(Directory.Exists(Path.Combine(temp.Path, "plugins", "previous", id, "0.2.0")));
 
-        var statusAfterRollback = manager.GetStatuses().Single();
-        Assert.True(statusAfterRollback.RuntimeReady);
         manager.Uninstall(id);
-        Assert.Empty(manager.GetStatuses());
         Assert.False(manager.BundledPluginInstalled);
+        Assert.Equal(new[] { PluginManager.HeaderInjectionPluginId }, manager.GetStatuses().Select(s => s.Config.Id));
         Assert.False(Directory.Exists(Path.Combine(temp.Path, "plugins", "installed", id)));
         Assert.False(Directory.Exists(Path.Combine(temp.Path, "plugins", "previous", id)));
-        Assert.True(ProviderIsEmpty(manager, "openrouter"));
+        Assert.Equal(new[] { "Header injection 0.1.0" }, PipelineNames(manager, "openrouter"));
     }
 
     [Fact]
@@ -149,7 +276,7 @@ public class PluginManagerTests
         var id = PluginManager.BundledPluginId;
         using (var first = new PluginManager(settings, bundledDirectory: bundleDir))
         {
-            Assert.Equal(PluginManager.BundledPluginDisplayName, first.GetStatuses().Single().Name);
+            Assert.Equal(PluginManager.BundledPluginDisplayName, Status(first, id).Name);
         }
 
         // Simulate an install created by an older app build that used the previous display name.
@@ -160,7 +287,7 @@ public class PluginManagerTests
 
         var settings2 = new SettingsStore(temp.Path);
         using var second = new PluginManager(settings2, bundledDirectory: bundleDir);
-        var status = Assert.Single(second.GetStatuses());
+        var status = Status(second, id);
         Assert.Equal("OpenCode Go Visual Studio Adaptor", status.Name);
         Assert.Equal("0.1.0", status.Config.Version);
         Assert.Equal(string.Empty, status.Config.PreviousVersion);
@@ -187,19 +314,19 @@ public class PluginManagerTests
         RewriteManifestVersion(bundleDir, "0.2.0");
         using (var second = new PluginManager(settings, bundledDirectory: bundleDir))
         {
-            var status = Assert.Single(second.GetStatuses());
+            var status = Status(second, id);
             Assert.Equal("0.2.0", status.Config.Version);
             Assert.Equal("0.1.0", status.Config.PreviousVersion);
             Assert.False(status.Config.Enabled);
             Assert.Equal(new[] { "openrouter" }, status.Config.ProviderIds);
             Assert.False(status.RuntimeReady);
             second.SetEnabled(id, true);
-            Assert.True(second.GetStatuses().Single().RuntimeReady);
+            Assert.True(Status(second, id).RuntimeReady);
         }
     }
 
     [Fact]
-    public void Missing_bundled_plugin_is_reported_and_can_be_restored_later()
+    public void Missing_bundled_session_plugin_is_reported_and_can_be_restored_later()
     {
         using var temp = new TempDirectory();
         var bundleDir = Path.Combine(temp.Path, "missing-bundled");
@@ -208,16 +335,39 @@ public class PluginManagerTests
 
         Assert.False(manager.BundledPluginInstalled);
         Assert.NotEmpty(manager.BundledStartupError);
-        Assert.Empty(manager.GetStatuses());
+        Assert.Equal(new[] { PluginManager.HeaderInjectionPluginId }, manager.GetStatuses().Select(s => s.Config.Id));
         Assert.Throws<PluginInstallException>(() => manager.InstallBundledPlugin());
 
         FixturePackages.ClonePackageDirectory(FixturePackages.Bundled("0.1.0"), bundleDir);
         manager.InstallBundledPlugin();
         Assert.True(manager.BundledPluginInstalled);
         Assert.Empty(manager.BundledStartupError);
-        var status = Assert.Single(manager.GetStatuses());
+        var status = Status(manager, PluginManager.BundledPluginId);
         Assert.True(status.Config.Enabled);
         Assert.True(status.RuntimeReady);
+    }
+
+    [Fact]
+    public void Missing_bundled_header_plugin_is_reported_and_can_be_restored_later()
+    {
+        using var temp = new TempDirectory();
+        var headerDir = Path.Combine(temp.Path, "missing-header");
+        var settings = new SettingsStore(temp.Path);
+        using var manager = new PluginManager(settings, headerInjectionBundledDirectory: headerDir);
+
+        Assert.False(manager.HeaderInjectionPluginInstalled);
+        Assert.NotEmpty(manager.HeaderInjectionStartupError);
+        Assert.Equal(new[] { PluginManager.BundledPluginId }, manager.GetStatuses().Select(s => s.Config.Id));
+        var headerInstall = Assert.Throws<PluginInstallException>(() => manager.InstallBundledHeaderPlugin());
+        Assert.Contains("could not be read", headerInstall.Message, StringComparison.OrdinalIgnoreCase);
+
+        FixturePackages.ClonePackageDirectory(FixturePackages.HeaderInjection("0.1.0"), headerDir);
+        manager.InstallBundledHeaderPlugin();
+        Assert.True(manager.HeaderInjectionPluginInstalled);
+        Assert.Empty(manager.HeaderInjectionStartupError);
+        var header = Status(manager, PluginManager.HeaderInjectionPluginId);
+        Assert.True(header.Config.Enabled);
+        Assert.True(header.RuntimeReady);
     }
 
     [Fact]
@@ -232,23 +382,29 @@ public class PluginManagerTests
             first.SetProviders("plugin-a", allProviders: false, new[] { "openrouter", "OPENROUTER" });
             first.SetProviders("plugin-b", allProviders: true, Array.Empty<string>());
             first.Move("plugin-b", -1);
-            Assert.Equal(new[] { PluginManager.BundledPluginId, "plugin-b", "plugin-a" }, first.GetStatuses().Select(s => s.Config.Id));
+            Assert.Equal(
+                new[] { PluginManager.BundledPluginId, PluginManager.HeaderInjectionPluginId, "plugin-b", "plugin-a" },
+                first.GetStatuses().Select(s => s.Config.Id));
         }
 
         var settings2 = new SettingsStore(temp.Path);
         using var second = new PluginManager(settings2);
         var statuses = second.GetStatuses();
-        Assert.Equal(new[] { PluginManager.BundledPluginId, "plugin-b", "plugin-a" }, statuses.Select(s => s.Config.Id));
+        Assert.Equal(
+            new[] { PluginManager.BundledPluginId, PluginManager.HeaderInjectionPluginId, "plugin-b", "plugin-a" },
+            statuses.Select(s => s.Config.Id));
         var a = statuses.Single(s => s.Config.Id == "plugin-a");
         Assert.False(a.Config.AllProviders);
         Assert.Equal(new[] { "openrouter" }, a.Config.ProviderIds);
         Assert.True(statuses.Single(s => s.Config.Id == "plugin-b").Config.AllProviders);
 
-        using var pipeline = second.AcquirePipeline("openrouter");
-        Assert.Equal(new[] { "plugin-b", "plugin-a" }, pipeline.PluginNames.Select(n => n.Split(' ')[2]));
-        using var unmatched = second.AcquirePipeline("unmatched-provider");
-        Assert.Equal(new[] { "plugin-b" }, unmatched.PluginNames.Select(n => n.Split(' ')[2]));
-        Assert.True(a.RuntimeReady && second.GetStatuses().Single(s => s.Config.Id == "plugin-b").RuntimeReady);
+        Assert.Equal(
+            new[] { "Header injection 0.1.0", "Test transform plugin-b 0.1.0", "Test transform plugin-a 0.1.0" },
+            PipelineNames(second, "openrouter"));
+        Assert.Equal(
+            new[] { "Header injection 0.1.0", "Test transform plugin-b 0.1.0" },
+            PipelineNames(second, "unmatched-provider"));
+        Assert.True(a.RuntimeReady && statuses.Single(s => s.Config.Id == "plugin-b").RuntimeReady);
     }
 
     [Fact]
@@ -269,7 +425,7 @@ public class PluginManagerTests
         Assert.Contains("Component validation failed", exception.Message);
         Assert.Equal(new[] { PluginManager.BundledPluginId }, host.Plugins.GetStatuses().Select(s => s.Config.Id));
         Assert.False(Directory.Exists(Path.Combine(host.Temp.Path, "plugins", "installed", "test-transform")));
-        Assert.True(ProviderIsEmpty(host.Plugins, "test-provider"));
+        Assert.False(HasPipeline(host.Plugins, "test-provider"));
     }
 
     [Fact]
@@ -308,7 +464,7 @@ public class PluginManagerTests
     }
 
     [Fact]
-    public void Corrupt_state_file_is_backed_up_and_bundled_plugin_is_reseeded()
+    public void Corrupt_state_file_is_backed_up_and_bundled_plugins_are_reseeded()
     {
         using var temp = new TempDirectory();
         var settings = new SettingsStore(temp.Path);
@@ -317,7 +473,9 @@ public class PluginManagerTests
 
         Assert.Contains(Directory.GetFiles(temp.Path), file => file.Contains("plugins.json.corrupt-"));
         Assert.True(manager.BundledPluginInstalled);
-        Assert.True(manager.GetStatuses().Single().RuntimeReady);
+        Assert.True(manager.HeaderInjectionPluginInstalled);
+        Assert.True(Status(manager, PluginManager.BundledPluginId).RuntimeReady);
+        Assert.True(Status(manager, PluginManager.HeaderInjectionPluginId).RuntimeReady);
         Assert.Contains(manager.Logs.GetEntries(level: "error"), entry => entry.Hook == "state");
     }
 }

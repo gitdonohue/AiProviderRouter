@@ -22,6 +22,12 @@
     <Content Include="..\..\plugins\opencode-go-session\opencode-go-session.wasm" Link="plugins\opencode-go-session\opencode-go-session.wasm">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+    <Content Include="..\..\plugins\header-injection\plugin.json" Link="plugins\header-injection\plugin.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\..\plugins\header-injection\header-injection.wasm" Link="plugins\header-injection\header-injection.wasm">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
   </ItemGroup>
 
 </Project>

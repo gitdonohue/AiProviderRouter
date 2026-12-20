@@ -9,50 +9,6 @@ namespace AiProviderRouter.Tests;
 public class StreamAndUsageTests
 {
     [Fact]
-    public void Adds_include_usage_to_streaming_chat_requests_only()
-    {
-        var body = Encoding.UTF8.GetBytes("""{"model":"glm-5.3","stream":true,"messages":[{"role":"user","content":"hi"}]}""");
-
-        var updated = StreamUsageInjector.ApplyIfNeeded(body, "chat/completions", enabled: true, out var modified);
-
-        Assert.True(modified);
-        using var doc = JsonDocument.Parse(updated);
-        Assert.True(doc.RootElement.GetProperty("stream_options").GetProperty("include_usage").GetBoolean());
-        Assert.Equal("glm-5.3", doc.RootElement.GetProperty("model").GetString());
-        Assert.True(doc.RootElement.GetProperty("stream").GetBoolean());
-    }
-
-    [Fact]
-    public void Adds_include_usage_inside_existing_stream_options_without_clobbering_fields()
-    {
-        var body = Encoding.UTF8.GetBytes("""{"model":"glm-5.3","stream":true,"stream_options":{"foo":"bar"},"messages":[]}""");
-
-        var updated = StreamUsageInjector.ApplyIfNeeded(body, "chat/completions", enabled: true, out var modified);
-
-        Assert.True(modified);
-        using var doc = JsonDocument.Parse(updated);
-        Assert.Equal("bar", doc.RootElement.GetProperty("stream_options").GetProperty("foo").GetString());
-        Assert.True(doc.RootElement.GetProperty("stream_options").GetProperty("include_usage").GetBoolean());
-    }
-
-    [Theory]
-    [InlineData("""{"model":"glm-5.3","stream":false,"messages":[]}""", "chat/completions", true)]
-    [InlineData("""{"model":"glm-5.3","messages":[]}""", "chat/completions", true)]
-    [InlineData("""{"model":"glm-5.3","stream":true,"stream_options":{"include_usage":false},"messages":[]}""", "chat/completions", true)]
-    [InlineData("""{"model":"gpt-6-luna","stream":true,"input":"hi"}""", "responses", true)]
-    [InlineData("""{"model":"glm-5.3","stream":true,"messages":[]}""", "chat/completions", false)]
-    [InlineData("not json", "chat/completions", true)]
-    public void Leaves_body_untouched_when_rule_does_not_apply(string json, string path, bool enabled)
-    {
-        var body = Encoding.UTF8.GetBytes(json);
-
-        var result = StreamUsageInjector.ApplyIfNeeded(body, path, enabled, out var modified);
-
-        Assert.False(modified);
-        Assert.Same(body, result);
-    }
-
-    [Fact]
     public void Sse_accumulator_handles_split_chunks_crlf_and_multiline_data()
     {
         var sse = new SseEventAccumulator();

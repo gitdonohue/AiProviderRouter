@@ -64,7 +64,7 @@
             <StackPanel>
                 <TextBlock Text="Settings" Style="{StaticResource PageTitleStyle}" />
                 <TextBlock
-                    Text="Endpoint, header injection, startup behavior and local storage"
+                    Text="Endpoint, startup behavior, developer tools and local storage"
                     Style="{StaticResource PageSubtitleStyle}"
                     Margin="0,4,0,0" />
             </StackPanel>
@@ -132,70 +132,6 @@
                         </StackPanel>
                         <ToggleSwitch
                             x:Name="StartWithWindowsToggle"
-                            Grid.Column="1"
-                            OnContent="On"
-                            OffContent="Off"
-                            VerticalAlignment="Center" />
-                    </Grid>
-                </StackPanel>
-            </Border>
-
-            <!-- Header injection -->
-            <Border Style="{StaticResource CardStyle}">
-                <StackPanel Spacing="16">
-                    <StackPanel Spacing="3">
-                        <TextBlock Text="Header injection" Style="{StaticResource SectionTitleStyle}" />
-                        <TextBlock Text="What the router adds or replaces on the way to the upstream provider." Style="{StaticResource SectionSubtitleStyle}" />
-                    </StackPanel>
-
-                    <StackPanel Spacing="10">
-                        <Grid ColumnSpacing="16">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel Spacing="3">
-                                <TextBlock Text="Override User-Agent" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource PrimaryTextBrush}" />
-                                <TextBlock
-                                    Text="OpenCode Go asks clients to identify themselves with their own user agent instead of a generic SDK name. When off, the client's value is forwarded (or this value is used if the client sent none)."
-                                    Style="{StaticResource SectionSubtitleStyle}"
-                                    MaxWidth="680"
-                                    HorizontalAlignment="Left" />
-                            </StackPanel>
-                            <ToggleSwitch
-                                x:Name="UserAgentToggle"
-                                Grid.Column="1"
-                                OnContent="On"
-                                OffContent="Off"
-                                VerticalAlignment="Center"
-                                Toggled="UserAgentToggle_Toggled" />
-                        </Grid>
-                        <TextBox
-                            x:Name="UserAgentBox"
-                            Header="User-Agent value"
-                            PlaceholderText="AiProviderRouter/1.0 (Visual Studio Copilot)"
-                            MaxLength="200"
-                            HorizontalAlignment="Left"
-                            Width="460" />
-                    </StackPanel>
-
-                    <Border Height="1" Background="{ThemeResource DividerBrush}" />
-
-                    <Grid ColumnSpacing="16">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <StackPanel Spacing="3">
-                            <TextBlock Text="Request token usage on streaming calls" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource PrimaryTextBrush}" />
-                            <TextBlock
-                                Text="Adds stream_options.include_usage=true to streaming Chat Completions requests that don't set it, so the upstream reports input, output and cached tokens in the final chunk. Turn this off if a custom provider rejects stream_options."
-                                Style="{StaticResource SectionSubtitleStyle}"
-                                MaxWidth="680"
-                                HorizontalAlignment="Left" />
-                        </StackPanel>
-                        <ToggleSwitch
-                            x:Name="StreamUsageToggle"
                             Grid.Column="1"
                             OnContent="On"
                             OffContent="Off"

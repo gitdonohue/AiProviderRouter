@@ -21,9 +21,10 @@ public class SettingsAndProtectionTests
         Assert.Equal("OpenCode Go", provider.Name);
         Assert.Equal("https://opencode.ai/inference/go/openai/v1", provider.BaseUrl);
         Assert.Null(settings.LegacyInjectSessionHeader);
+        Assert.Null(settings.LegacyOverrideUserAgent);
+        Assert.Null(settings.LegacyUserAgent);
+        Assert.Null(settings.LegacyInjectStreamUsageOption);
         Assert.False(settings.DeveloperMode);
-        Assert.True(settings.OverrideUserAgent);
-        Assert.Equal(RouterSettings.DefaultUserAgent, settings.UserAgent);
         Assert.True(File.Exists(store.FilePath));
     }
 
@@ -76,7 +77,7 @@ public class SettingsAndProtectionTests
         var store = new SettingsStore(temp.Path);
         var edited = store.Current;
         edited.Port = 9111;
-        edited.UserAgent = "MyAgent/2.0";
+        edited.DeveloperMode = true;
         edited.Providers[0].BaseUrl = "https://opencode.ai/inference/go/";
         edited.Providers.Add(new ProviderProfile
         {
@@ -91,7 +92,7 @@ public class SettingsAndProtectionTests
 
         var loaded = new SettingsStore(temp.Path).Current;
         Assert.Equal(9111, loaded.Port);
-        Assert.Equal("MyAgent/2.0", loaded.UserAgent);
+        Assert.True(loaded.DeveloperMode);
         Assert.Equal("openrouter", loaded.ActiveProviderId);
         Assert.Equal("https://opencode.ai/inference/go/openai/v1", loaded.Providers[0].BaseUrl);
         Assert.Equal("https://openrouter.ai/api/v1", loaded.Providers[1].BaseUrl);

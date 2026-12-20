@@ -97,7 +97,6 @@ public sealed class RouterRequestHandler
         using var initialBodyDocument = TryParseJson(bodyBytes);
         var initialModel = ExtractModel(initialBodyDocument);
         var clientUserAgent = request.Headers.UserAgent.ToString();
-        var bodyAfterUsageOption = StreamUsageInjector.ApplyIfNeeded(bodyBytes, tail, settings.InjectStreamUsageOption, out var usageOptionAdded);
 
         var record = new RequestRecord
         {
@@ -110,7 +109,7 @@ public sealed class RouterRequestHandler
             Model = initialModel,
             RequestBytes = bodyBytes.Length,
             Streamed = IsStreamRequested(initialBodyDocument),
-            BodyModified = usageOptionAdded,
+            BodyModified = false,
             ClientUserAgent = Truncate(clientUserAgent, 300),
         };
 
@@ -161,20 +160,20 @@ public sealed class RouterRequestHandler
                 Hook = PluginHooks.OutgoingRequest,
             };
 
-            var initialHeaders = BuildInitialUpstreamHeaders(request, provider, settings, clientUserAgent);
+            var initialHeaders = BuildInitialUpstreamHeaders(request, provider);
             var outgoingMessage = new PluginHttpMessage
             {
                 Status = null,
                 Headers = initialHeaders,
-                Body = bodyAfterUsageOption.Length > 0 ? bodyAfterUsageOption.ToArray() : null,
+                Body = bodyBytes.Length > 0 ? bodyBytes.ToArray() : null,
             };
 
             await pipeline.ApplyOutgoingRequestAsync(outgoingMessage, pluginContext, context.RequestAborted);
 
             var outgoingBody = outgoingMessage.Body ?? Array.Empty<byte>();
             var attachContent = outgoingMessage.Body is not null;
-            var pluginChangedBody = !outgoingBody.AsSpan().SequenceEqual(bodyAfterUsageOption);
-            record.BodyModified = usageOptionAdded || pluginChangedBody || pipeline.Annotations.BodyModified == true;
+            var pluginChangedBody = !outgoingBody.AsSpan().SequenceEqual(bodyBytes);
+            record.BodyModified = pluginChangedBody || pipeline.Annotations.BodyModified == true;
             ApplyRequestAnnotations(record, pipeline.Annotations);
 
             if (pluginChangedBody)
@@ -463,17 +462,14 @@ public sealed class RouterRequestHandler
 
     private static List<PluginHeader> BuildInitialUpstreamHeaders(
         HttpRequest incoming,
-        ProviderProfile provider,
-        RouterSettings settings,
-        string clientUserAgent)
+        ProviderProfile provider)
     {
         var headers = new List<PluginHeader>();
 
         foreach (var header in incoming.Headers)
         {
             var name = header.Key;
-            if (RequestHopByHop.Contains(name) ||
-                name.Equals("User-Agent", StringComparison.OrdinalIgnoreCase))
+            if (RequestHopByHop.Contains(name))
             {
                 continue;
             }
@@ -492,14 +488,6 @@ public sealed class RouterRequestHandler
                     headers.Add(new PluginHeader(name, value));
                 }
             }
-        }
-
-        var userAgent = settings.OverrideUserAgent
-            ? settings.UserAgent
-            : !string.IsNullOrWhiteSpace(clientUserAgent) ? clientUserAgent : settings.UserAgent;
-        if (!string.IsNullOrWhiteSpace(userAgent))
-        {
-            headers.Add(new PluginHeader("User-Agent", userAgent));
         }
 
         return headers;

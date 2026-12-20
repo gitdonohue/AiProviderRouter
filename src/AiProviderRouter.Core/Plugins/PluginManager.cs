@@ -12,8 +12,10 @@ namespace AiProviderRouter.Core.Plugins;
 /// </summary>
 public sealed class PluginManager : IDisposable
 {
-    public const string BundledPluginId = "opencode-go-session";
+    public const string BundledPluginId = PluginIds.OpenCodeGoSession;
     public const string BundledPluginDisplayName = "OpenCode Go Visual Studio Adaptor";
+    public const string HeaderInjectionPluginId = PluginIds.HeaderInjection;
+    public const string HeaderInjectionPluginDisplayName = "Header injection";
     private static readonly Regex ProviderIdPattern = new("^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private readonly object _gate = new();
@@ -22,15 +24,21 @@ public sealed class PluginManager : IDisposable
     private readonly string _installedRoot;
     private readonly string _previousRoot;
     private readonly string _bundledDirectory;
+    private readonly string _headerInjectionBundledDirectory;
     private readonly string _statePath;
     private PluginStateDocument _state;
     private Dictionary<string, PluginRuntime> _runtimes = new(StringComparer.OrdinalIgnoreCase);
     private Dictionary<string, string> _loadErrors = new(StringComparer.OrdinalIgnoreCase);
     private string _bundledStartupError = string.Empty;
+    private string _headerInjectionStartupError = string.Empty;
     private bool _initialized;
     private bool _disposed;
 
-    public PluginManager(SettingsStore settings, PluginRuntimeLimits? limits = null, string? bundledDirectory = null)
+    public PluginManager(
+        SettingsStore settings,
+        PluginRuntimeLimits? limits = null,
+        string? bundledDirectory = null,
+        string? headerInjectionBundledDirectory = null)
     {
         _settings = settings;
         _limits = limits?.Clone() ?? new PluginRuntimeLimits();
@@ -40,6 +48,7 @@ public sealed class PluginManager : IDisposable
         _previousRoot = Path.Combine(pluginsRoot, "previous");
         _statePath = Path.Combine(DataDirectory, "plugins.json");
         _bundledDirectory = bundledDirectory ?? Path.Combine(AppContext.BaseDirectory, "plugins", BundledPluginId);
+        _headerInjectionBundledDirectory = headerInjectionBundledDirectory ?? Path.Combine(AppContext.BaseDirectory, "plugins", HeaderInjectionPluginId);
         Logs = new PluginLogStore(DataDirectory);
         _state = LoadState();
         Initialize();
@@ -73,6 +82,28 @@ public sealed class PluginManager : IDisposable
         }
     }
 
+    public bool HeaderInjectionPluginInstalled
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _state.Plugins.Any(p => p.Id.Equals(HeaderInjectionPluginId, StringComparison.OrdinalIgnoreCase));
+            }
+        }
+    }
+
+    public string HeaderInjectionStartupError
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _headerInjectionStartupError;
+            }
+        }
+    }
+
     public void Initialize()
     {
         var changed = false;
@@ -85,16 +116,35 @@ public sealed class PluginManager : IDisposable
 
             _initialized = true;
             changed = SeedOrUpdateBundledLocked();
+            changed |= SeedOrUpdateHeaderInjectionLocked();
 
-            if (_state.BundledPluginSeeded && _settings.Current.LegacyInjectSessionHeader is not null)
+            var settings = _settings.Current;
+            if ((_state.BundledPluginSeeded && settings.LegacyInjectSessionHeader is not null) ||
+                (_state.HeaderInjectionPluginSeeded &&
+                 (settings.LegacyOverrideUserAgent is not null ||
+                  settings.LegacyUserAgent is not null ||
+                  settings.LegacyInjectStreamUsageOption is not null)))
             {
                 try
                 {
-                    _settings.Update(s => s.LegacyInjectSessionHeader = null);
+                    _settings.Update(s =>
+                    {
+                        if (_state.BundledPluginSeeded)
+                        {
+                            s.LegacyInjectSessionHeader = null;
+                        }
+
+                        if (_state.HeaderInjectionPluginSeeded)
+                        {
+                            s.LegacyOverrideUserAgent = null;
+                            s.LegacyUserAgent = null;
+                            s.LegacyInjectStreamUsageOption = null;
+                        }
+                    });
                 }
                 catch (Exception ex)
                 {
-                    Logs.Write("warn", BundledPluginId, string.Empty, string.Empty, "migration", "Could not clear legacy settings value: " + ex.Message);
+                    Logs.Write("warn", string.Empty, string.Empty, string.Empty, "migration", "Could not clear legacy settings values: " + ex.Message);
                 }
             }
 
@@ -103,6 +153,13 @@ public sealed class PluginManager : IDisposable
             {
                 Logs.Write("info", BundledPluginId, string.Empty, string.Empty, "startup",
                     "The bundled OpenCode Go Visual Studio Adaptor is not installed. Restore it from the Plugins page if clients need x-opencode-session.");
+            }
+
+            if (_state.HeaderInjectionPluginSeeded &&
+                !_state.Plugins.Any(p => p.Id.Equals(HeaderInjectionPluginId, StringComparison.OrdinalIgnoreCase)))
+            {
+                Logs.Write("info", HeaderInjectionPluginId, string.Empty, string.Empty, "startup",
+                    "The bundled Header injection plugin is not installed. Restore it from the Plugins page if provider requests need User-Agent or stream usage defaults.");
             }
 
             RebuildRuntimesLocked();
@@ -290,6 +347,92 @@ public sealed class PluginManager : IDisposable
         }
 
         if (restoreChanged)
+        {
+            Changed?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    public void InstallBundledHeaderPlugin()
+    {
+        PluginPackage package;
+        try
+        {
+            package = ReadBundledHeaderPackage();
+        }
+        catch (Exception ex)
+        {
+            throw new PluginInstallException(
+                $"The bundled Header injection plugin could not be read from '{_headerInjectionBundledDirectory}': {ex.Message}",
+                ex);
+        }
+
+        var legacyValues = LegacyHeaderInjectionValues();
+        var changed = false;
+        try
+        {
+            lock (_gate)
+            {
+                ThrowIfDisposed();
+                var existing = FindLocked(HeaderInjectionPluginId);
+                if (existing is not null)
+                {
+                    PluginVersion.TryParse(existing.Version, out var existingVersion);
+                    PluginVersion.TryParse(package.Manifest.Version, out var bundledVersion);
+                    if (bundledVersion.CompareTo(existingVersion) <= 0)
+                    {
+                        throw new PluginInstallException($"The bundled {HeaderInjectionPluginId} {package.Manifest.Version} is already installed.");
+                    }
+                }
+
+                CommitInstallLocked(package, package.Manifest, existing, initialSettings: legacyValues);
+                _state.HeaderInjectionPluginSeeded = true;
+                _headerInjectionStartupError = string.Empty;
+                SaveStateLocked();
+                changed = true;
+            }
+
+            ClearLegacyHeaderSettings();
+        }
+        finally
+        {
+            if (changed)
+            {
+                Changed?.Invoke(this, EventArgs.Empty);
+            }
+        }
+    }
+
+    public void SetSettings(string pluginId, IReadOnlyDictionary<string, string> values)
+    {
+        ArgumentNullException.ThrowIfNull(values);
+        var changed = false;
+        lock (_gate)
+        {
+            ThrowIfDisposed();
+            var entry = FindLocked(pluginId) ?? throw new PluginInstallException($"Unknown plugin '{pluginId}'.");
+            if (!TryReadInstalledManifestLocked(entry, out var manifest, out var error) || manifest is null)
+            {
+                throw new PluginInstallException($"Could not read plugin '{pluginId}' settings definition: {error}");
+            }
+
+            Dictionary<string, string> normalized;
+            try
+            {
+                normalized = PluginSettings.Merge(manifest, entry.Settings, values, rejectUnknown: true);
+            }
+            catch (PluginSettingsException ex)
+            {
+                throw new PluginInstallException(ex.Message, ex);
+            }
+
+            entry.Settings = normalized;
+            entry.UpdatedAtUtc = DateTimeOffset.UtcNow;
+            SaveStateLocked();
+            RebuildRuntimesLocked();
+            changed = true;
+        }
+
+        if (changed)
         {
             Changed?.Invoke(this, EventArgs.Empty);
         }
@@ -506,6 +649,15 @@ public sealed class PluginManager : IDisposable
             entry.Version = previousVersion;
             entry.ComponentSha256 = previousPackage.ComponentSha256;
             entry.ApprovedPermissions = previousPackage.Manifest.Permissions.ToList();
+            try
+            {
+                entry.Settings = PluginSettings.Merge(previousPackage.Manifest, entry.Settings);
+            }
+            catch (PluginSettingsException)
+            {
+                entry.Settings = PluginSettings.Merge(previousPackage.Manifest, null);
+            }
+
             entry.PreviousVersion = currentVersion;
             entry.UpdatedAtUtc = DateTimeOffset.UtcNow;
             SaveStateLocked();
@@ -674,10 +826,148 @@ public sealed class PluginManager : IDisposable
         return changed;
     }
 
+    private PluginPackage ReadBundledHeaderPackage()
+    {
+        var package = PluginPackageReader.ReadFromDirectory(_headerInjectionBundledDirectory, "bundled");
+        if (!package.Manifest.Id.Equals(HeaderInjectionPluginId, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new PluginPackageException(
+                $"Bundled package id '{package.Manifest.Id}' does not match '{HeaderInjectionPluginId}'.");
+        }
+
+        return package;
+    }
+
+    private Dictionary<string, string> LegacyHeaderInjectionValues()
+    {
+        var settings = _settings.Current;
+        var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (settings.LegacyOverrideUserAgent is { } overrideUserAgent)
+        {
+            values[HeaderInjectionSettingKeys.OverrideUserAgent] = overrideUserAgent ? "true" : "false";
+        }
+
+        if (settings.LegacyUserAgent is { } userAgent)
+        {
+            var value = userAgent.Trim();
+            if (value.Length is > 0 and <= 200 && !value.Any(c => c is '\r' or '\n' or '\0'))
+            {
+                values[HeaderInjectionSettingKeys.UserAgent] = value;
+            }
+        }
+
+        if (settings.LegacyInjectStreamUsageOption is { } injectStreamUsage)
+        {
+            values[HeaderInjectionSettingKeys.InjectStreamUsage] = injectStreamUsage ? "true" : "false";
+        }
+
+        return values;
+    }
+
+    private void ClearLegacyHeaderSettings()
+    {
+        try
+        {
+            var settings = _settings.Current;
+            if (settings.LegacyOverrideUserAgent is not null ||
+                settings.LegacyUserAgent is not null ||
+                settings.LegacyInjectStreamUsageOption is not null)
+            {
+                _settings.Update(s =>
+                {
+                    s.LegacyOverrideUserAgent = null;
+                    s.LegacyUserAgent = null;
+                    s.LegacyInjectStreamUsageOption = null;
+                });
+            }
+        }
+        catch (Exception ex)
+        {
+            Logs.Write("warn", HeaderInjectionPluginId, string.Empty, string.Empty, "migration",
+                "Could not clear legacy header settings: " + ex.Message);
+        }
+    }
+
+    private bool SeedOrUpdateHeaderInjectionLocked()
+    {
+        var changed = false;
+        var exists = FindLocked(HeaderInjectionPluginId) is not null;
+
+        if (!_state.HeaderInjectionPluginSeeded)
+        {
+            try
+            {
+                var package = ReadBundledHeaderPackage();
+                var legacyValues = LegacyHeaderInjectionValues();
+                var settings = PluginSettings.Merge(package.Manifest, null, legacyValues);
+                var seededEntry = new InstalledPlugin
+                {
+                    Id = package.Manifest.Id,
+                    Version = package.Manifest.Version,
+                    Enabled = true,
+                    AllProviders = package.Manifest.DefaultProviderIds is null,
+                    ProviderIds = package.Manifest.DefaultProviderIds?.ToList() ?? new List<string>(),
+                    ApprovedPermissions = package.Manifest.Permissions.ToList(),
+                    Settings = settings,
+                    SourceKind = "bundled",
+                    SourceLocation = _headerInjectionBundledDirectory,
+                    ComponentSha256 = package.ComponentSha256,
+                    InstalledAtUtc = DateTimeOffset.UtcNow,
+                    UpdatedAtUtc = DateTimeOffset.UtcNow,
+                };
+
+                ValidateRuntimeLocked(package.Manifest, package);
+                CommitInstallFilesLocked(package, seededEntry, existing: null);
+                _state.Plugins.Add(seededEntry);
+                _state.HeaderInjectionPluginSeeded = true;
+                _headerInjectionStartupError = string.Empty;
+                Logs.Write("info", package.Manifest.Id, package.Manifest.Version, string.Empty, "install",
+                    $"Installed bundled plugin '{package.Manifest.Name}'.");
+                SaveStateLocked();
+                changed = true;
+            }
+            catch (Exception ex)
+            {
+                _headerInjectionStartupError =
+                    $"Bundled plugin '{HeaderInjectionPluginId}' could not be installed from '{_headerInjectionBundledDirectory}': {ex.Message}";
+                Logs.Write("error", HeaderInjectionPluginId, string.Empty, string.Empty, "install", _headerInjectionStartupError);
+                changed = true;
+            }
+        }
+        else if (exists)
+        {
+            try
+            {
+                var entry = FindLocked(HeaderInjectionPluginId)!;
+                var package = ReadBundledHeaderPackage();
+                PluginVersion.TryParse(entry.Version, out var installedVersion);
+                PluginVersion.TryParse(package.Manifest.Version, out var bundledVersion);
+                if (bundledVersion.CompareTo(installedVersion) > 0)
+                {
+                    CommitInstallLocked(package, package.Manifest, entry, preserveEnabledState: true);
+                    changed = true;
+                }
+                else if (bundledVersion.CompareTo(installedVersion) == 0)
+                {
+                    changed |= RefreshBundledDisplayMetadataLocked(entry, package);
+                }
+            }
+            catch (Exception ex)
+            {
+                _headerInjectionStartupError = $"The bundled Header injection plugin update could not be applied: {ex.Message}";
+                Logs.Write("error", HeaderInjectionPluginId, string.Empty, string.Empty, "update", _headerInjectionStartupError);
+                changed = true;
+            }
+        }
+
+        return changed;
+    }
+
     private bool RefreshBundledDisplayMetadataLocked(InstalledPlugin entry, PluginPackage bundledPackage)
     {
-        // Same binary + same version: refresh only descriptive manifest fields so an app update
-        // can rename/describe the bundled plugin without forcing a package update or rollback entry.
+        // Same binary + same version: refresh manifest metadata (display names, descriptions,
+        // setting definitions) so an app update can rename or describe a bundled plugin without
+        // forcing a package update or a rollback entry. Installed user setting values are kept.
         if (!bundledPackage.ComponentSha256.Equals(entry.ComponentSha256, StringComparison.OrdinalIgnoreCase) ||
             !TryReadInstalledManifestLocked(entry, out var installedManifest, out _) ||
             installedManifest is null)
@@ -686,24 +976,64 @@ public sealed class PluginManager : IDisposable
         }
 
         var bundled = bundledPackage.Manifest;
-        var sameDisplayMetadata =
-            installedManifest.Name == bundled.Name &&
-            installedManifest.Description == bundled.Description &&
-            installedManifest.Publisher == bundled.Publisher &&
-            installedManifest.Homepage == bundled.Homepage;
-        if (sameDisplayMetadata)
+        var sameManifest =
+            JsonSerializer.Serialize(installedManifest, JsonDefaults.Compact) ==
+            JsonSerializer.Serialize(bundled, JsonDefaults.Compact);
+        if (sameManifest)
         {
             return false;
         }
 
         var manifestPath = Path.Combine(InstalledDir(entry.Id, entry.Version), PluginContract.PackageManifestFile);
         RouterPaths.WriteAllTextAtomic(manifestPath, JsonSerializer.Serialize(bundled, JsonDefaults.Indented));
+
+        Dictionary<string, string> mergedSettings;
+        try
+        {
+            mergedSettings = PluginSettings.Merge(bundled, entry.Settings);
+        }
+        catch (PluginSettingsException)
+        {
+            mergedSettings = PluginSettings.Merge(bundled, null);
+        }
+
+        var settingsChanged = !SettingsEqual(entry.Settings, mergedSettings);
+        entry.Settings = mergedSettings;
+        if (settingsChanged)
+        {
+            entry.UpdatedAtUtc = DateTimeOffset.UtcNow;
+            SaveStateLocked();
+        }
+
         Logs.Write("info", entry.Id, entry.Version, string.Empty, "metadata",
-            $"Refreshed bundled plugin display metadata to '{bundled.Name}'.");
+            $"Refreshed bundled plugin metadata to '{bundled.Name}'.");
         return true;
     }
 
-    private void CommitInstallLocked(PluginPackage package, PluginManifest manifest, InstalledPlugin? existing, bool preserveEnabledState = true)
+    private static bool SettingsEqual(IReadOnlyDictionary<string, string> left, IReadOnlyDictionary<string, string> right)
+    {
+        if (left.Count != right.Count)
+        {
+            return false;
+        }
+
+        foreach (var pair in left)
+        {
+            if (!right.TryGetValue(pair.Key, out var value) || !string.Equals(value, pair.Value, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private void CommitInstallLocked(
+        PluginPackage package,
+        PluginManifest manifest,
+        InstalledPlugin? existing,
+        bool preserveEnabledState = true,
+        IReadOnlyDictionary<string, string>? initialSettings = null)
     {
         var next = existing?.Clone() ?? new InstalledPlugin
         {
@@ -721,9 +1051,23 @@ public sealed class PluginManager : IDisposable
 
         ValidateRuntimeLocked(manifest, package);
 
+        Dictionary<string, string> normalizedSettings;
+        try
+        {
+            normalizedSettings = PluginSettings.Merge(
+                manifest,
+                existing?.Settings,
+                existing is null ? initialSettings : null);
+        }
+        catch (PluginSettingsException ex)
+        {
+            throw new PluginInstallException($"Plugin '{manifest.Id}' settings are invalid: {ex.Message}", ex);
+        }
+
         var previousVersion = existing?.Version ?? string.Empty;
         next.Id = manifest.Id;
         next.Version = manifest.Version;
+        next.Settings = normalizedSettings;
         next.ApprovedPermissions = manifest.Permissions.ToList();
         next.SourceKind = package.SourceKind;
         next.SourceLocation = package.SourceLocation;
@@ -860,7 +1204,7 @@ public sealed class PluginManager : IDisposable
                     throw new PluginPackageException("The installed component hash does not match plugins.json.");
                 }
 
-                var runtime = new PluginRuntime(manifest.Id, manifest.Name, manifest.Version, manifest, package.ComponentBytes, _limits, Logs);
+                var runtime = new PluginRuntime(manifest.Id, manifest.Name, manifest.Version, manifest, package.ComponentBytes, _limits, Logs, entry.Settings);
                 newRuntimes[entry.Id] = runtime;
             }
             catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
@@ -952,6 +1296,11 @@ public sealed class PluginManager : IDisposable
                     .ToList();
                 plugin.ApprovedPermissions ??= new List<string>();
                 plugin.ApprovedPermissions = plugin.ApprovedPermissions.Distinct(StringComparer.Ordinal).ToList();
+                plugin.Settings ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                plugin.Settings = plugin.Settings
+                    .Where(pair => !string.IsNullOrWhiteSpace(pair.Key))
+                    .GroupBy(pair => pair.Key.Trim(), StringComparer.OrdinalIgnoreCase)
+                    .ToDictionary(group => group.Key, group => group.Last().Value ?? string.Empty, StringComparer.OrdinalIgnoreCase);
                 plugin.PreviousVersion ??= string.Empty;
                 plugin.ComponentSha256 ??= string.Empty;
             }

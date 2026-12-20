@@ -30,7 +30,7 @@ public sealed class ProviderProfile
 /// <summary>All user-configurable router behavior.</summary>
 public sealed class RouterSettings
 {
-    public const int CurrentSchemaVersion = 2;
+    public const int CurrentSchemaVersion = 3;
     public const string OpenCodeGoProviderId = "opencode-go";
     public const string OpenCodeGoBaseUrl = "https://opencode.ai/inference/go/openai/v1";
     public const string DefaultUserAgent = "AiProviderRouter/1.0 (Visual Studio Copilot)";
@@ -48,9 +48,21 @@ public sealed class RouterSettings
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? LegacyInjectSessionHeader { get; set; }
 
-    public bool OverrideUserAgent { get; set; } = true;
-    public string UserAgent { get; set; } = DefaultUserAgent;
-    public bool InjectStreamUsageOption { get; set; } = true;
+    /// <summary>
+    /// Schema 2 persisted built-in User-Agent and streaming-usage options. The first plugin-manager
+    /// startup copies these values into the bundled Header injection plugin settings, then clears them.
+    /// </summary>
+    [JsonPropertyName("overrideUserAgent")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? LegacyOverrideUserAgent { get; set; }
+
+    [JsonPropertyName("userAgent")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? LegacyUserAgent { get; set; }
+
+    [JsonPropertyName("injectStreamUsageOption")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? LegacyInjectStreamUsageOption { get; set; }
 
     public bool StartRouterOnLaunch { get; set; } = true;
     public bool StartWithWindows { get; set; }
@@ -90,9 +102,9 @@ public sealed class RouterSettings
         ActiveProviderId = ActiveProviderId,
         Providers = Providers?.Select(p => p.Clone()).ToList() ?? new List<ProviderProfile>(),
         LegacyInjectSessionHeader = LegacyInjectSessionHeader,
-        OverrideUserAgent = OverrideUserAgent,
-        UserAgent = UserAgent,
-        InjectStreamUsageOption = InjectStreamUsageOption,
+        LegacyOverrideUserAgent = LegacyOverrideUserAgent,
+        LegacyUserAgent = LegacyUserAgent,
+        LegacyInjectStreamUsageOption = LegacyInjectStreamUsageOption,
         StartRouterOnLaunch = StartRouterOnLaunch,
         StartWithWindows = StartWithWindows,
         DeveloperMode = DeveloperMode,
