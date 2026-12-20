@@ -62,7 +62,7 @@
                     </StackPanel>
 
                     <StackPanel Grid.Column="2" Spacing="8" VerticalAlignment="Top" HorizontalAlignment="Right">
-                        <Border x:Name="ActiveStatePill" CornerRadius="999" Padding="10,4" Background="{ThemeResource SuccessSoftBrush}" HorizontalAlignment="Right">
+                        <Border x:Name="ActiveStatePill" CornerRadius="6" Padding="10,4" Background="{ThemeResource SuccessSoftBrush}" HorizontalAlignment="Right">
                             <TextBlock x:Name="ActiveStateText" Text="RECEIVING TRAFFIC" FontSize="10.5" FontWeight="SemiBold" CharacterSpacing="40" Foreground="{ThemeResource SuccessBrush}" />
                         </Border>
                         <Button

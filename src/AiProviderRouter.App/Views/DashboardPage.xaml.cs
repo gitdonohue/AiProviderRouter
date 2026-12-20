@@ -11,7 +11,8 @@ public sealed partial class DashboardPage : Page
 {
     private DispatcherQueueTimer? _timer;
     private long _lastVersion = -1;
-    private bool _startingRouter;
+    private bool _togglingRouter;
+    private string _toggleBusyText = string.Empty;
 
     public DashboardPage()
     {
@@ -56,21 +57,28 @@ public sealed partial class DashboardPage : Page
         var status = Services.Router.Status;
         var settings = Services.Settings.Current;
         var port = status.IsRunning ? status.Port : settings.Port;
-        HeaderEndpointText.Text = $"http://127.0.0.1:{port}/v1";
-        EndpointDot.Background = ThemeHelper.GetBrush(status.IsRunning ? "SuccessBrush" : status.Error is null ? "TertiaryTextBrush" : "WarningBrush");
+        DashboardStatusEndpoint.Text = $"http://127.0.0.1:{port}/v1";
+        DashboardStatusDot.Background = ThemeHelper.GetBrush(status.IsRunning ? "SuccessBrush" : status.Error is null ? "TertiaryTextBrush" : "WarningBrush");
 
         if (status.IsRunning)
         {
+            DashboardStatusText.Text = "Router running";
             StatusInfoBar.IsOpen = false;
         }
         else
         {
+            DashboardStatusText.Text = status.Error is null ? "Router stopped" : "Router needs attention";
             StatusInfoBar.IsOpen = true;
             StatusInfoBar.Title = status.Error is null ? "Router is stopped" : "Router could not start";
-            StatusInfoBar.Message = status.Error ?? $"Start the local endpoint to accept requests on 127.0.0.1:{port}/v1.";
-            StartRouterButton.IsEnabled = !_startingRouter;
-            StartRouterButton.Content = _startingRouter ? "Starting…" : "Start router";
+            StatusInfoBar.Message = status.Error ?? $"Start the router above to accept requests on 127.0.0.1:{port}/v1.";
         }
+
+        var buttonText = _togglingRouter
+            ? _toggleBusyText
+            : status.IsRunning ? "Stop router" : "Start router";
+        HeaderToggleRouterButton.Content = buttonText;
+        HeaderToggleRouterButton.IsEnabled = !_togglingRouter;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(HeaderToggleRouterButton, buttonText);
     }
 
     private void Render(MetricsSnapshot snapshot)
@@ -180,26 +188,42 @@ public sealed partial class DashboardPage : Page
         App.Current.MainWindow?.NavigateTo("activity");
     }
 
-    private async void StartRouter_Click(object sender, RoutedEventArgs e)
+    private async void ToggleRouter_Click(object sender, RoutedEventArgs e)
     {
-        if (_startingRouter)
+        if (_togglingRouter)
         {
             return;
         }
 
-        _startingRouter = true;
-        UpdateRouterState();
+        _togglingRouter = true;
         try
         {
-            var started = await Services.Router.StartAsync();
-            if (!started)
+            if (Services.Router.IsRunning)
             {
-                await ShowErrorAsync("Router could not start", Services.Router.Status.Error ?? "The local endpoint could not be started.");
+                _toggleBusyText = "Stopping…";
+                UpdateRouterState();
+                await Services.Router.StopAsync();
             }
+            else
+            {
+                _toggleBusyText = "Starting…";
+                UpdateRouterState();
+                var started = await Services.Router.StartAsync();
+                if (!started)
+                {
+                    await ShowErrorAsync("Router could not start", Services.Router.Status.Error ?? "The local endpoint could not be started.");
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLog.Write("Toggling the router failed.", ex);
+            await ShowErrorAsync("Router error", ex.Message);
         }
         finally
         {
-            _startingRouter = false;
+            _togglingRouter = false;
+            _toggleBusyText = string.Empty;
             Refresh(force: true);
         }
     }

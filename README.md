@@ -57,7 +57,7 @@ dotnet publish src/AiProviderRouter.App/AiProviderRouter.App.csproj -c Release -
 
 ## Connect Visual Studio 2026 Copilot
 
-1. Start AiProvider Router and keep it running. The sidebar shows **Router running** on `http://127.0.0.1:8787/v1`.
+1. Start AiProvider Router and keep it running. The Dashboard header shows **Router running**, the local endpoint URL, a Copy endpoint button and a Start/Stop router button.
 2. In Visual Studio 2026, open Copilot Chat → model picker → **Manage models → Add model provider → Custom Endpoint**.
 3. Name it (for example `OpenCode Go (Router)`), set the endpoint URL to `http://127.0.0.1:8787/v1` (use **Copy endpoint** on the Dashboard or Providers page), and pick **OpenAI-compatible Completions** as the API format (Responses also works).
 4. API key: paste your OpenCode Go key (`oc_sk_...`).
@@ -179,7 +179,7 @@ src/
     Metrics/                        MetricsStore, MetricsSnapshot
   AiProviderRouter.App/             Unpackaged WinUI 3 app (net11.0-windows10.0.19041.0, x64)
     App.xaml(.cs)                   Theming, single-instance mutex, tray wiring, clean exit
-    MainWindow.xaml(.cs)            Custom title bar, NavigationView, sidebar status, toast
+    MainWindow.xaml(.cs)            Custom title bar, NavigationView with footer Settings item, toast
     Views/                          Dashboard, Providers, Activity, Settings pages
     Controls/MiniBarChart.cs        Shape-based request-volume chart (no chart library)
     Services/                       AppServices, TrayIcon (Win32 Shell_NotifyIcon), clipboard,

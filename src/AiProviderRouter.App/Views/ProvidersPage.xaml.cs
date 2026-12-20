@@ -256,7 +256,7 @@ public sealed partial class ProvidersPage : Page
     {
         return new Border
         {
-            CornerRadius = new CornerRadius(999),
+            CornerRadius = new CornerRadius(6),
             Padding = new Thickness(8, 2, 8, 2),
             Background = ThemeHelper.GetBrush(backgroundKey),
             VerticalAlignment = VerticalAlignment.Center,

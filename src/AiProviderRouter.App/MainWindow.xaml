@@ -66,55 +66,15 @@
                         <FontIcon Glyph="&#xE81C;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
+            </NavigationView.MenuItems>
+
+            <NavigationView.FooterMenuItems>
                 <NavigationViewItem x:Name="SettingsItem" Content="Settings" Tag="settings">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE713;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-            </NavigationView.MenuItems>
-
-            <NavigationView.PaneFooter>
-                <Border
-                    Margin="10,8,10,12"
-                    Padding="14"
-                    CornerRadius="12"
-                    Background="{ThemeResource CardBackgroundSubtleBrush}"
-                    BorderBrush="{ThemeResource CardBorderBrush}"
-                    BorderThickness="1">
-                    <StackPanel Spacing="10">
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <Border
-                                x:Name="StatusDot"
-                                Width="9"
-                                Height="9"
-                                CornerRadius="999"
-                                Background="{ThemeResource TertiaryTextBrush}"
-                                VerticalAlignment="Center" />
-                            <TextBlock
-                                x:Name="SidebarStatusText"
-                                Text="Router stopped"
-                                FontSize="13"
-                                FontWeight="SemiBold"
-                                Foreground="{ThemeResource PrimaryTextBrush}" />
-                        </StackPanel>
-                        <TextBlock
-                            x:Name="SidebarEndpointText"
-                            Text="127.0.0.1:8787"
-                            FontFamily="Consolas"
-                            FontSize="12"
-                            Foreground="{ThemeResource SecondaryTextBrush}"
-                            TextTrimming="CharacterEllipsis" />
-                        <Button
-                            x:Name="SidebarToggleButton"
-                            Content="Start router"
-                            HorizontalAlignment="Stretch"
-                            HorizontalContentAlignment="Center"
-                            CornerRadius="8"
-                            Padding="12,7"
-                            Click="SidebarToggleButton_Click" />
-                    </StackPanel>
-                </Border>
-            </NavigationView.PaneFooter>
+            </NavigationView.FooterMenuItems>
 
             <Frame x:Name="ContentFrame" />
         </NavigationView>

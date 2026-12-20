@@ -31,9 +31,7 @@ public sealed partial class MainWindow : Window
         app.CurrentTheme = RootGrid.ActualTheme;
 
         AppWindow.Closing += OnAppWindowClosing;
-        app.Services.Router.StatusChanged += OnRouterStatusChanged;
 
-        UpdateRouterStatus();
         NavView.SelectedItem = DashboardItem;
         if (ContentFrame.CurrentSourcePageType is null)
         {
@@ -83,35 +81,6 @@ public sealed partial class MainWindow : Window
     public void PrepareForExit()
     {
         _allowClose = true;
-    }
-
-    public void UpdateRouterStatus()
-    {
-        if (SidebarStatusText is null)
-        {
-            return;
-        }
-
-        var services = App.Current.Services;
-        var status = services.Router.Status;
-        var port = status.IsRunning ? status.Port : services.Settings.Current.Port;
-
-        if (status.IsRunning)
-        {
-            SidebarStatusText.Text = "Router running";
-            SidebarEndpointText.Text = $"127.0.0.1:{port}";
-            ToolTipService.SetToolTip(SidebarEndpointText, services.CurrentEndpointUrl);
-            StatusDot.Background = ThemeHelper.GetBrush("SuccessBrush");
-            SidebarToggleButton.Content = "Stop router";
-        }
-        else
-        {
-            SidebarStatusText.Text = status.Error is null ? "Router stopped" : "Router needs attention";
-            SidebarEndpointText.Text = status.Error is null ? $"127.0.0.1:{port} · stopped" : "Port unavailable";
-            ToolTipService.SetToolTip(SidebarEndpointText, status.Error ?? $"The router is stopped. Click Start router to listen on 127.0.0.1:{port}.");
-            StatusDot.Background = ThemeHelper.GetBrush(status.Error is null ? "TertiaryTextBrush" : "WarningBrush");
-            SidebarToggleButton.Content = "Start router";
-        }
     }
 
     public void ShowToast(string message)
@@ -242,59 +211,6 @@ public sealed partial class MainWindow : Window
         {
             args.Cancel = true;
         }
-    }
-
-    private void OnRouterStatusChanged(object? sender, EventArgs e)
-    {
-        DispatcherQueue.TryEnqueue(UpdateRouterStatus);
-    }
-
-    private async void SidebarToggleButton_Click(object sender, RoutedEventArgs e)
-    {
-        var services = App.Current.Services;
-        SidebarToggleButton.IsEnabled = false;
-        try
-        {
-            if (services.Router.IsRunning)
-            {
-                SidebarToggleButton.Content = "Stopping…";
-                await services.Router.StopAsync();
-            }
-            else
-            {
-                SidebarToggleButton.Content = "Starting…";
-                var started = await services.Router.StartAsync();
-                if (!started)
-                {
-                    await ShowMessageAsync(
-                        "Router could not start",
-                        services.Router.Status.Error ?? "The local endpoint could not be started.");
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            AppLog.Write("Toggling the router failed.", ex);
-            await ShowMessageAsync("Router error", ex.Message);
-        }
-        finally
-        {
-            SidebarToggleButton.IsEnabled = true;
-            UpdateRouterStatus();
-        }
-    }
-
-    public async Task ShowMessageAsync(string title, string message)
-    {
-        var dialog = new ContentDialog
-        {
-            XamlRoot = RootGrid.XamlRoot,
-            Title = title,
-            Content = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap },
-            CloseButtonText = "OK",
-            DefaultButton = ContentDialogButton.Close,
-        };
-        await dialog.ShowAsync();
     }
 
     [DllImport("user32.dll")]
