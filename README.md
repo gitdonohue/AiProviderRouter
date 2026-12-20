@@ -19,14 +19,14 @@ Your AI client ──► http://127.0.0.1:8787/v1 ──► AiProvider Router �
 - **Flexible API keys** — forward the key each client sends, or let the router hold a per-provider key encrypted with Windows DPAPI.
 - **Streaming and token usage** — streamed responses are relayed chunk by chunk, and token usage is captured when the provider reports it. The bundled **Header injection** plugin asks for usage on streaming Chat Completions calls by default.
 - **Dashboard and activity log** — see request volume, success rate, latency, first-token latency, tokens, sessions, top models and recent requests; inspect any call in **Activity** and export it to CSV.
-- **Sandboxed plugins** — extend the router with request/response transformations and provider presets, managed from the **Plugins** page (install, configure, reorder, update, roll back, OCI registries, automatic updates). See [Plugins](#plugins) for what plugins can do — including the **OpenCode Go Visual Studio Adaptor** plugin, which is what makes OpenCode Go work with Visual Studio 2026 Copilot.
+- **Sandboxed plugins** — extend the router with request/response transformations and provider presets, managed from the **Plugins** page (install, configure, reorder, update, roll back, OCI registries, automatic updates). See [Plugins](#plugins) for what plugins can do — including the [**OpenCode Go Visual Studio Adaptor**](#opencode-go-visual-studio-adaptor) plugin, which is what makes OpenCode Go work with Visual Studio 2026 Copilot.
 - **Lives in the tray** — closing the window keeps the router serving in the background, and you can have it start automatically when you sign in to Windows.
 
 ## Requirements
 
 - Windows 10 (version 1809 or later) or Windows 11, 64-bit (x64).
 - An OpenAI-compatible client — any app that accepts a custom OpenAI-compatible base URL.
-- For **OpenCode Go with Visual Studio 2026 Copilot**: Visual Studio 2026 with **Custom Endpoint** support, an OpenCode Go subscription/API key, and the **OpenCode Go Visual Studio Adaptor** plugin (see [OpenCode Go Visual Studio Adaptor](#opencode-go-visual-studio-adaptor) under Plugins).
+- For **OpenCode Go with Visual Studio 2026 Copilot**: Visual Studio 2026 with **Custom Endpoint** support, an OpenCode Go subscription/API key, and the **OpenCode Go Visual Studio Adaptor** plugin (see [OpenCode Go Visual Studio Adaptor](#opencode-go-visual-studio-adaptor)).
 
 ## Getting started
 
@@ -36,6 +36,45 @@ Your AI client ──► http://127.0.0.1:8787/v1 ──► AiProvider Router �
 3. **Watch your traffic.** Requests appear on the **Dashboard** and in **Activity** as soon as your client starts sending them.
 
 > Closing the window hides AiProvider Router to the notification area; the endpoint keeps running until you choose **Exit** from the tray menu.
+
+## OpenCode Go Visual Studio Adaptor
+
+Making **OpenCode Go work with Visual Studio 2026 Copilot** is the job of this plugin, not of AiProvider Router itself. Visual Studio's **Custom Endpoint** doesn't send the `x-opencode-session` header OpenCode Go requires, so OpenCode Go rejects its chat requests with `400 MissingSessionID`. This plugin adds a stable per-conversation session id to outgoing OpenCode Go requests, which lets Visual Studio 2026 Copilot use OpenCode Go through the router.
+
+### Install the plugin
+
+The plugin is distributed through the optional AiProvider Router plugin catalog rather than bundled with the app.
+
+1. On the **Plugins** page, click **Add AiProvider Router registry** under **Plugin registries** to opt in to the project catalog (`ghcr.io/gitdonohue/aiproviderrouter/plugins`) and wait for the check to finish. If the catalog is already configured, click **Check updates** instead.
+2. In **Available Plugins**, find **OpenCode Go Visual Studio Adaptor** and choose **Install**.
+3. Review the publisher and permissions and confirm. The plugin is enabled for the OpenCode Go provider by default.
+
+To install without the catalog, choose **Install package…** on the **Plugins** page and select a local plugin package (`.zip` or `.aiprplugin`). See [plugins/opencode-go-session](plugins/opencode-go-session/README.md) for packaging and build instructions.
+
+After installing, check the plugin card on the **Plugins** page: **OpenCode Go Visual Studio Adaptor** should be enabled and OpenCode Go should be in its provider filter. Make sure **OpenCode Go** is the active provider on the **Providers** page, or point Visual Studio at that provider's dedicated `http://127.0.0.1:8787/p/opencode-go/v1` URL.
+
+### What the plugin does
+
+Once installed, the plugin:
+
+- preserves an `x-opencode-session` header sent by the client;
+- otherwise adds a stable `ses_…` id per conversation, derived from the first user message, so it stays the same across turns even when the system prompt changes (or a random `ses_…` id when the request has no session anchor at all);
+- understands explicit session keys (`prompt_cache_key`, `session_id`, `conversation_id`, `thread_id`, and the same keys inside `metadata`) and Responses API `previous_response_id` chains;
+- leaves model listings, embeddings and `systemone` requests untouched.
+
+To turn session injection off, disable or uninstall the plugin on the **Plugins** page, or change its provider filter so it no longer applies to OpenCode Go.
+
+### Connect Visual Studio 2026 Copilot
+
+1. Install and enable **OpenCode Go Visual Studio Adaptor** as described above, and make sure the **OpenCode Go** provider is the active route (or use that provider's `/p/{provider-id}/v1` URL as the endpoint).
+2. In Visual Studio 2026, open Copilot Chat → model picker → **Manage models → Add model provider → Custom Endpoint**.
+3. Name it (for example `OpenCode Go (Router)`) and set the endpoint URL to `http://127.0.0.1:8787/v1`. Pick **OpenAI-compatible Completions** as the API format (**Responses** also works).
+4. API key: paste your OpenCode Go key (`oc_sk_...`).
+   - By default AiProvider Router forwards the `Authorization` header Visual Studio sends, so leave **Use a router-stored API key** off on the OpenCode Go provider.
+   - If you would rather keep the key in the router, edit the OpenCode Go provider on the **Providers** page, turn on **Use a router-stored API key** and paste the key there. Visual Studio's key can then be any non-empty placeholder.
+   - Already using OpenCode Go directly in Visual Studio at `https://opencode.ai/inference/go/openai/v1`? Edit that provider and change its URL to the local endpoint instead.
+5. Add or select a model (for example `deepseek-v4.1-flash`), choose it in the model picker, and start a chat.
+6. Keep AiProvider Router running while you work. Traffic appears on the **Dashboard** and **Activity** pages. In **Activity**, open a request and check the **Session** detail: it should show an injected `ses_…` id (for example **Injected · first user message fingerprint**), confirming the plugin added the header.
 
 ## Providers
 
@@ -63,36 +102,7 @@ Plugins let you change requests and responses on the fly, or add provider preset
 
 Both ship with the app and are enabled by default. If you uninstall one, you can reinstall it from **Available Plugins**.
 
-### OpenCode Go Visual Studio Adaptor
-
-Making **OpenCode Go work with Visual Studio 2026 Copilot** is the job of this plugin, not of AiProvider Router itself. Visual Studio's **Custom Endpoint** doesn't send the `x-opencode-session` header OpenCode Go requires, so OpenCode Go rejects its chat requests with `400 MissingSessionID`. This plugin adds a stable per-conversation session id to outgoing OpenCode Go requests, which lets Visual Studio 2026 Copilot use OpenCode Go through the router.
-
-The plugin is distributed through the optional AiProvider Router plugin catalog rather than bundled with the app:
-
-1. On the **Plugins** page, click **Add AiProvider Router registry** under **Plugin registries** to opt in to the project catalog and wait for the check to finish.
-2. In **Available Plugins**, find **OpenCode Go Visual Studio Adaptor** and choose **Install**.
-3. Review the publisher and permissions and confirm. The plugin is enabled for the OpenCode Go provider by default.
-
-Once installed, the plugin:
-
-- preserves an `x-opencode-session` header sent by the client;
-- otherwise adds a stable `ses_…` id per conversation, derived from the first user message, so it stays the same across turns even when the system prompt changes (or a random `ses_…` id when the request has no session anchor at all);
-- understands explicit session keys (`prompt_cache_key`, `session_id`, `conversation_id`, `thread_id`, and the same keys inside `metadata`) and Responses API `previous_response_id` chains;
-- leaves model listings, embeddings and `systemone` requests untouched.
-
-To turn session injection off, disable or uninstall the plugin on the **Plugins** page, or change its provider filter so it no longer applies to OpenCode Go.
-
-#### Connect Visual Studio 2026 Copilot
-
-1. Install and enable **OpenCode Go Visual Studio Adaptor** as described above, and make sure the **OpenCode Go** provider is the active route (or use that provider's `/p/{provider-id}/v1` URL as the endpoint).
-2. In Visual Studio 2026, open Copilot Chat → model picker → **Manage models → Add model provider → Custom Endpoint**.
-3. Name it (for example `OpenCode Go (Router)`) and set the endpoint URL to `http://127.0.0.1:8787/v1`. Pick **OpenAI-compatible Completions** as the API format (**Responses** also works).
-4. API key: paste your OpenCode Go key (`oc_sk_...`).
-   - By default AiProvider Router forwards the `Authorization` header Visual Studio sends, so leave **Use a router-stored API key** off on the OpenCode Go provider.
-   - If you would rather keep the key in the router, edit the OpenCode Go provider on the **Providers** page, turn on **Use a router-stored API key** and paste the key there. Visual Studio's key can then be any non-empty placeholder.
-   - Already using OpenCode Go directly in Visual Studio at `https://opencode.ai/inference/go/openai/v1`? Edit that provider and change its URL to the local endpoint instead.
-5. Add or select a model (for example `deepseek-v4.1-flash`), choose it in the model picker, and start a chat.
-6. Keep AiProvider Router running while you work. Traffic appears on the **Dashboard** and **Activity** pages.
+The **OpenCode Go Visual Studio Adaptor** is an optional plugin distributed through the AiProvider Router plugin catalog rather than bundled with the app. See [OpenCode Go Visual Studio Adaptor](#opencode-go-visual-studio-adaptor) for installation and Visual Studio setup.
 
 ### Managing plugins
 
