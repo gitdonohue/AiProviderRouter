@@ -108,6 +108,74 @@ public class MetricsStoreTests
     }
 
     [Fact]
+    public void In_flight_requests_are_snapshotted_updated_and_removed_when_finished()
+    {
+        using var temp = new TempDirectory();
+        var store = new MetricsStore(temp.Path);
+
+        var first = Record();
+        first.Id = "req_first";
+        first.TimestampUtc = DateTimeOffset.UtcNow.AddSeconds(-2);
+        first.RequestBytes = 321;
+        first.ClientUserAgent = "UA/1";
+        var second = Record(model: "kimi-k3");
+        second.Id = "req_second";
+        second.TimestampUtc = DateTimeOffset.UtcNow.AddSeconds(-1);
+
+        store.BeginRequest(first);
+        store.BeginRequest(second);
+
+        var snapshot = store.GetSnapshot();
+        Assert.Equal(2, snapshot.InFlight);
+        Assert.Equal(2, snapshot.InFlightRequests.Count);
+
+        // Newest started request is listed first.
+        Assert.Equal("req_second", snapshot.InFlightRequests[0].Id);
+        Assert.Equal("kimi-k3", snapshot.InFlightRequests[0].Model);
+        Assert.Equal(InFlightPhase.Preparing, snapshot.InFlightRequests[0].Phase);
+
+        var firstLive = snapshot.InFlightRequests.Single(r => r.Id == "req_first");
+        Assert.Equal(321, firstLive.RequestBytes);
+        Assert.Equal("UA/1", firstLive.ClientUserAgent);
+        Assert.Equal(InFlightPhase.Preparing, firstLive.Phase);
+
+        first.SessionId = "ses_live";
+        first.SessionSource = SessionSource.DerivedFromConversation;
+        first.SessionInjected = true;
+        first.BodyModified = true;
+        first.Streamed = true;
+        first.ResponseBytes = 128;
+        first.FirstTokenMs = 45;
+        store.UpdateInFlight(first, InFlightPhase.StreamingResponse);
+        var beforeProgress = store.GetSnapshot().Version;
+
+        store.UpdateInFlightProgress("req_first", 640, 45);
+
+        snapshot = store.GetSnapshot();
+        firstLive = snapshot.InFlightRequests.Single(r => r.Id == "req_first");
+        Assert.Equal(InFlightPhase.StreamingResponse, firstLive.Phase);
+        Assert.Equal("ses_live", firstLive.SessionId);
+        Assert.Equal(SessionSource.DerivedFromConversation, firstLive.SessionSource);
+        Assert.True(firstLive.SessionInjected);
+        Assert.True(firstLive.BodyModified);
+        Assert.True(firstLive.Streamed);
+        Assert.Equal(640, firstLive.ResponseBytes);
+        Assert.Equal(45, firstLive.FirstTokenMs);
+        Assert.Equal(beforeProgress, snapshot.Version);
+
+        store.EndRequest(first);
+        snapshot = store.GetSnapshot();
+        Assert.Equal(1, snapshot.InFlight);
+        Assert.Equal("req_second", Assert.Single(snapshot.InFlightRequests).Id);
+        Assert.Equal("req_first", Assert.Single(snapshot.Recent).Id);
+
+        store.EndRequest(second);
+        snapshot = store.GetSnapshot();
+        Assert.Equal(0, snapshot.InFlight);
+        Assert.Empty(snapshot.InFlightRequests);
+    }
+
+    [Fact]
     public async Task Metrics_are_persisted_and_reloaded_and_cleared()
     {
         using var temp = new TempDirectory();

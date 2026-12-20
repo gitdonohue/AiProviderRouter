@@ -13,7 +13,7 @@
                     <ColumnDefinition Width="100" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="136" />
-                    <ColumnDefinition Width="72" />
+                    <ColumnDefinition Width="84" />
                     <ColumnDefinition Width="64" />
                     <ColumnDefinition Width="58" />
                     <ColumnDefinition Width="132" />
@@ -55,7 +55,8 @@
                     VerticalAlignment="Center"
                     CornerRadius="6"
                     Padding="8,3"
-                    Background="{x:Bind StatusBackground}">
+                    Background="{x:Bind StatusBackground}"
+                    ToolTipService.ToolTip="{x:Bind StatusToolTip}">
                     <TextBlock
                         Text="{x:Bind StatusText}"
                         FontSize="11"
@@ -64,7 +65,7 @@
                 </Border>
                 <TextBlock
                     Grid.Column="5"
-                    Text="{x:Bind LatencyText}"
+                    Text="{x:Bind LatencyText, Mode=OneWay}"
                     FontSize="12"
                     Foreground="{ThemeResource SecondaryTextBrush}"
                     VerticalAlignment="Center" />
@@ -144,6 +145,14 @@
                     VerticalAlignment="Center"
                     MaxWidth="460"
                     HorizontalAlignment="Left" />
+                <CheckBox
+                    x:Name="ShowInFlightCheck"
+                    Grid.Column="1"
+                    Content="Show in-flight"
+                    IsChecked="True"
+                    VerticalAlignment="Center"
+                    Checked="Filter_Changed"
+                    Unchecked="Filter_Changed" />
                 <ComboBox
                     x:Name="OutcomeFilter"
                     Grid.Column="2"
@@ -178,7 +187,7 @@
                         <ColumnDefinition Width="100" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="136" />
-                        <ColumnDefinition Width="72" />
+                        <ColumnDefinition Width="84" />
                         <ColumnDefinition Width="64" />
                         <ColumnDefinition Width="58" />
                         <ColumnDefinition Width="132" />

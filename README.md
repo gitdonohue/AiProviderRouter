@@ -181,13 +181,14 @@ The **Dashboard** is the at-a-glance view:
 
 The **Activity** page keeps the latest 500 calls:
 
-- Search by model, session, provider, endpoint, status or error, and filter by outcome (success, errors, canceled).
-- Click any row for full details: upstream URL, provider, model, result, latency, first-token time, streamed/buffered, token breakdown, session id and how it was obtained, payload sizes, whether a plugin changed the body, plugin hook counts and durations, client User-Agent and any error.
-- **Export CSV** saves the current filtered view. **Clear log** resets counters, per-model statistics and the request log (providers and settings are kept).
+- **Show in-flight** (on by default) lists active requests at the top of the log with a live elapsed time and their current phase: preparing, waiting for upstream, receiving response or streaming response.
+- Search by model, session, provider, endpoint, status or error, and filter by outcome (success, errors, canceled). In-flight rows are shown with **All outcomes** and match the search box too.
+- Click any row for full details: upstream URL, provider, model, result, latency, first-token time, streamed/buffered, token breakdown, session id and how it was obtained, payload sizes, whether a plugin changed the body, plugin hook counts and durations, client User-Agent and any error. Clicking an in-flight row shows what is known so far — started time, live elapsed time, phase, session, plugins, response bytes received and first-token time — without waiting for the request to finish.
+- **Export CSV** saves the current filtered view of completed requests. **Clear log** resets counters, per-model statistics and the request log (providers and settings are kept).
 
 ![Activity](docs/screenshots/activity.png)
 
-The router never stores or logs the content of your prompts or completions. Metrics are saved so they survive restarts; in-flight requests are not.
+The router never stores or logs the content of your prompts or completions. Metrics are saved so they survive restarts; in-flight request details are kept in memory only and are not saved.
 
 ## Tray, startup and settings
 

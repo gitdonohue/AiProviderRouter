@@ -114,7 +114,7 @@ public sealed class RouterRequestHandler
         };
 
         var stopwatch = Stopwatch.StartNew();
-        _metrics.BeginRequest();
+        _metrics.BeginRequest(record);
         PluginPipeline? pipeline = null;
         RequestContext? pluginContext = null;
         var responsePipelineFlushed = false;
@@ -194,6 +194,8 @@ public sealed class RouterRequestHandler
                     IsCredentialHeader(header.Name, provider));
             }
 
+            _metrics.UpdateInFlight(record, InFlightPhase.WaitingForUpstream);
+
             using var upstreamRequest = BuildUpstreamRequest(
                 method,
                 targetUri,
@@ -226,12 +228,14 @@ public sealed class RouterRequestHandler
                     Headers = responseHeaders,
                     Body = null,
                 };
+                _metrics.UpdateInFlight(record, InFlightPhase.ReceivingResponse);
 
                 if (IsSse(response))
                 {
                     await pipeline.ApplyIncomingResponseAsync(responseMessage, pluginContext, streaming: true, linkedCts.Token);
                     var finalStatus = responseMessage.Status ?? upstreamStatus;
                     SetFinalResponseStatus(record, finalStatus);
+                    _metrics.UpdateInFlight(record, InFlightPhase.StreamingResponse);
                     ApplyResponseHeaders(context, responseMessage, contentLength: null);
                     await RelaySseAsync(context, response, record, responseMessage, pluginContext, pipeline, stopwatch, linkedCts.Token);
                     responsePipelineFlushed = true;
@@ -429,6 +433,7 @@ public sealed class RouterRequestHandler
                     }
 
                     record.ResponseBytes += output.Length;
+                    _metrics.UpdateInFlightProgress(record.Id, record.ResponseBytes, record.FirstTokenMs);
                     sse.Feed(output, accumulator.Consume);
                     await context.Response.Body.WriteAsync(output, context.RequestAborted);
                     await context.Response.Body.FlushAsync(context.RequestAborted);
@@ -445,6 +450,7 @@ public sealed class RouterRequestHandler
                 }
 
                 record.ResponseBytes += flushed.Length;
+                _metrics.UpdateInFlightProgress(record.Id, record.ResponseBytes, record.FirstTokenMs);
                 sse.Feed(flushed, accumulator.Consume);
                 await context.Response.Body.WriteAsync(flushed, context.RequestAborted);
                 await context.Response.Body.FlushAsync(context.RequestAborted);

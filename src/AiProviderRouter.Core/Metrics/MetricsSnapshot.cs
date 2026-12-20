@@ -58,6 +58,7 @@ public sealed class MetricsSnapshot
     public IReadOnlyList<MinuteBucketPoint> Buckets { get; init; } = Array.Empty<MinuteBucketPoint>();
     public IReadOnlyList<ModelStatView> Models { get; init; } = Array.Empty<ModelStatView>();
     public IReadOnlyList<RequestRecord> Recent { get; init; } = Array.Empty<RequestRecord>();
+    public IReadOnlyList<InFlightRequest> InFlightRequests { get; init; } = Array.Empty<InFlightRequest>();
 
     public long Completed => Math.Max(0, TotalRequests - Canceled);
     public double SuccessRate => Completed > 0 ? (double)Succeeded / Completed : 0;

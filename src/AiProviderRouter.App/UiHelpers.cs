@@ -135,6 +135,15 @@ public static class FormatHelper
         _ => record.Outcome.ToString(),
     };
 
+    public static string InFlightPhaseLabel(InFlightPhase phase) => phase switch
+    {
+        InFlightPhase.Preparing => "Preparing request",
+        InFlightPhase.WaitingForUpstream => "Waiting for upstream",
+        InFlightPhase.ReceivingResponse => "Receiving response",
+        InFlightPhase.StreamingResponse => "Streaming response",
+        _ => phase.ToString(),
+    };
+
     public static TimeSpan UptimeFrom(DateTimeOffset? startedAtUtc) =>
         startedAtUtc is null ? TimeSpan.Zero : DateTimeOffset.UtcNow - startedAtUtc.Value;
 }

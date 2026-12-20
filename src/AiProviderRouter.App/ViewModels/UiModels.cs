@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using AiProviderRouter.Core.Metrics;
 using AiProviderRouter.Core.Models;
 using AiProviderRouter.Core.Plugins;
@@ -6,8 +7,11 @@ using Microsoft.UI.Xaml.Media;
 
 namespace AiProviderRouter.App.ViewModels;
 
-public sealed class RequestRowViewModel
+public sealed class RequestRowViewModel : INotifyPropertyChanged
 {
+    private readonly DateTimeOffset? _startedUtc;
+    private string _latencyText = string.Empty;
+
     public RequestRowViewModel(RequestRecord record, ElementTheme theme)
     {
         Record = record;
@@ -16,8 +20,8 @@ public sealed class RequestRowViewModel
         FullTimeText = local.ToString("yyyy-MM-dd HH:mm:ss");
         ProviderText = string.IsNullOrEmpty(record.ProviderName) ? "—" : record.ProviderName;
         ModelText = string.IsNullOrEmpty(record.Model) ? "—" : record.Model;
-        EndpointText = record.Method == "POST" ? (string.IsNullOrEmpty(record.Path) ? "—" : record.Path) : $"{record.Method} {record.Path}";
-        LatencyText = FormatHelper.Latency(record.DurationMs);
+        EndpointText = FormatEndpoint(record.Method, record.Path);
+        _latencyText = FormatHelper.Latency(record.DurationMs);
         TokensText = record.TotalTokens > 0 ? FormatHelper.Compact(record.TotalTokens) : "—";
         TokensFullText = record.TotalTokens > 0
             ? $"{FormatHelper.Number(record.PromptTokens)} prompt + {FormatHelper.Number(record.CompletionTokens)} completion" +
@@ -27,6 +31,7 @@ public sealed class RequestRowViewModel
         SessionFull = string.IsNullOrEmpty(record.SessionId) ? "No session header" : record.SessionId;
 
         StatusText = record.Outcome == RequestOutcome.Canceled ? "CANCELED" : record.StatusCode.ToString();
+        StatusToolTip = FormatHelper.OutcomeLabel(record);
         if (record.Outcome == RequestOutcome.Success)
         {
             StatusForeground = ThemeHelper.GetBrush(theme, "SuccessBrush");
@@ -43,13 +48,92 @@ public sealed class RequestRowViewModel
             StatusBackground = ThemeHelper.GetBrush(theme, "DangerSoftBrush");
         }
 
-        if (record.SessionSource == SessionSource.Preserved)
+        ApplySessionBadge(record.SessionSource, record.SessionInjected, theme);
+    }
+
+    public RequestRowViewModel(InFlightRequest request, ElementTheme theme)
+    {
+        InFlight = request;
+        _startedUtc = request.StartedUtc;
+        var local = request.StartedUtc.ToLocalTime();
+        TimeText = local.ToString("HH:mm:ss");
+        FullTimeText = $"Started {local:yyyy-MM-dd HH:mm:ss}";
+        ProviderText = string.IsNullOrEmpty(request.ProviderName) ? "—" : request.ProviderName;
+        ModelText = string.IsNullOrEmpty(request.Model) ? "—" : request.Model;
+        EndpointText = FormatEndpoint(request.Method, request.Path);
+        TokensText = "—";
+        TokensFullText = request.ResponseBytes > 0
+            ? $"In flight · {FormatHelper.Bytes(request.ResponseBytes)} received so far"
+            : "In flight · waiting for response";
+        SessionShort = FormatHelper.ShortSession(request.SessionId);
+        SessionFull = string.IsNullOrEmpty(request.SessionId) ? "Session not determined yet" : request.SessionId;
+
+        StatusText = "IN FLIGHT";
+        StatusToolTip = FormatHelper.InFlightPhaseLabel(request.Phase);
+        StatusForeground = ThemeHelper.GetBrush(theme, "AccentBrush");
+        StatusBackground = ThemeHelper.GetBrush(theme, "AccentSoftBrush");
+        ApplySessionBadge(request.SessionSource, request.SessionInjected, theme);
+        UpdateElapsed();
+    }
+
+    public RequestRecord? Record { get; }
+    public InFlightRequest? InFlight { get; }
+    public bool IsInFlight => InFlight is not null;
+    public string RequestId => InFlight?.Id ?? Record?.Id ?? string.Empty;
+    public string TimeText { get; }
+    public string FullTimeText { get; }
+    public string ProviderText { get; }
+    public string ModelText { get; }
+    public string EndpointText { get; }
+    public string LatencyText
+    {
+        get => _latencyText;
+        private set
+        {
+            if (string.Equals(_latencyText, value, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _latencyText = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(LatencyText)));
+        }
+    }
+
+    public string TokensText { get; }
+    public string TokensFullText { get; }
+    public string SessionShort { get; }
+    public string SessionFull { get; }
+    public string StatusText { get; }
+    public string StatusToolTip { get; }
+    public Brush StatusForeground { get; }
+    public Brush StatusBackground { get; }
+    public string SessionBadgeText { get; private set; } = string.Empty;
+    public Brush SessionBadgeForeground { get; private set; } = ThemeHelper.GetBrush("SecondaryTextBrush");
+    public Brush SessionBadgeBackground { get; private set; } = ThemeHelper.GetBrush("NeutralSoftBrush");
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public void UpdateElapsed(DateTimeOffset? now = null)
+    {
+        if (_startedUtc is null)
+        {
+            return;
+        }
+
+        var elapsedMs = Math.Max(0.1, ((now ?? DateTimeOffset.UtcNow) - _startedUtc.Value).TotalMilliseconds);
+        LatencyText = FormatHelper.Latency(elapsedMs);
+    }
+
+    private void ApplySessionBadge(SessionSource source, bool injected, ElementTheme theme)
+    {
+        if (source == SessionSource.Preserved)
         {
             SessionBadgeText = "Client";
             SessionBadgeForeground = ThemeHelper.GetBrush(theme, "SuccessBrush");
             SessionBadgeBackground = ThemeHelper.GetBrush(theme, "SuccessSoftBrush");
         }
-        else if (record.SessionInjected)
+        else if (injected)
         {
             SessionBadgeText = "Injected";
             SessionBadgeForeground = ThemeHelper.GetBrush(theme, "AccentBrush");
@@ -63,23 +147,8 @@ public sealed class RequestRowViewModel
         }
     }
 
-    public RequestRecord Record { get; }
-    public string TimeText { get; }
-    public string FullTimeText { get; }
-    public string ProviderText { get; }
-    public string ModelText { get; }
-    public string EndpointText { get; }
-    public string LatencyText { get; }
-    public string TokensText { get; }
-    public string TokensFullText { get; }
-    public string SessionShort { get; }
-    public string SessionFull { get; }
-    public string StatusText { get; }
-    public Brush StatusForeground { get; }
-    public Brush StatusBackground { get; }
-    public string SessionBadgeText { get; }
-    public Brush SessionBadgeForeground { get; }
-    public Brush SessionBadgeBackground { get; }
+    private static string FormatEndpoint(string method, string path) =>
+        method == "POST" ? (string.IsNullOrEmpty(path) ? "—" : path) : $"{method} {path}";
 }
 
 public sealed class ModelRowViewModel

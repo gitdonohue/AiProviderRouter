@@ -20,6 +20,8 @@ public sealed partial class ActivityPage : Page
     private bool _loaded;
     private List<RequestRecord> _allRecords = new();
     private List<RequestRecord> _filteredRecords = new();
+    private List<InFlightRequest> _inFlightRecords = new();
+    private List<RequestRowViewModel> _liveRows = new();
 
     public ActivityPage()
     {
@@ -60,11 +62,21 @@ public sealed partial class ActivityPage : Page
         var snapshot = Services.Metrics.GetSnapshot();
         if (!force && snapshot.Version == _lastVersion)
         {
+            if (_liveRows.Count > 0)
+            {
+                var now = DateTimeOffset.UtcNow;
+                foreach (var row in _liveRows)
+                {
+                    row.UpdateElapsed(now);
+                }
+            }
+
             return;
         }
 
         _lastVersion = snapshot.Version;
         _allRecords = snapshot.Recent.ToList();
+        _inFlightRecords = snapshot.InFlightRequests.ToList();
         ApplyFilter();
     }
 
@@ -105,43 +117,194 @@ public sealed partial class ActivityPage : Page
 
         if (query.Length > 0)
         {
-            records = records.Where(r =>
-                r.Model.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                r.SessionId.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                r.ProviderName.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                r.ProviderId.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                r.Path.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                r.UpstreamUrl.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                r.Method.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                r.StatusCode.ToString(CultureInfo.InvariantCulture).Contains(query, StringComparison.Ordinal) ||
-                r.Error.Contains(query, StringComparison.OrdinalIgnoreCase));
+            records = records.Where(r => MatchesQuery(r, query));
         }
 
         _filteredRecords = records.ToList();
-        var rows = _filteredRecords.Select(r => new RequestRowViewModel(r, ActualTheme)).ToList();
+
+        var showInFlight = ShowInFlightCheck.IsChecked == true;
+        var includeInFlight = showInFlight && outcome == "all";
+        var liveRows = new List<RequestRowViewModel>();
+        if (includeInFlight)
+        {
+            IEnumerable<InFlightRequest> live = _inFlightRecords;
+            if (query.Length > 0)
+            {
+                live = live.Where(r => MatchesQuery(r, query));
+            }
+
+            liveRows = live.Select(r => new RequestRowViewModel(r, ActualTheme)).ToList();
+        }
+
+        _liveRows = liveRows;
+        var rows = new List<RequestRowViewModel>(liveRows.Count + _filteredRecords.Count);
+        rows.AddRange(liveRows);
+        rows.AddRange(_filteredRecords.Select(r => new RequestRowViewModel(r, ActualTheme)));
+
+        ShowInFlightCheck.Content = _inFlightRecords.Count > 0
+            ? $"Show in-flight ({_inFlightRecords.Count})"
+            : "Show in-flight";
+
         ActivityList.ItemsSource = rows;
         ActivityList.Visibility = rows.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         EmptyText.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        EmptyText.Text = _allRecords.Count == 0
-            ? "No requests yet. Activity appears here as soon as a client calls the local endpoint."
-            : "No requests match the current filters.";
+        if (rows.Count == 0)
+        {
+            if (_allRecords.Count == 0 && _inFlightRecords.Count == 0)
+            {
+                EmptyText.Text = "No requests yet. Activity appears here as soon as a client calls the local endpoint.";
+            }
+            else if (_allRecords.Count == 0 && !showInFlight)
+            {
+                EmptyText.Text = _inFlightRecords.Count == 1
+                    ? "1 request is in flight. Turn on Show in-flight to see it live."
+                    : $"{_inFlightRecords.Count} requests are in flight. Turn on Show in-flight to see them live.";
+            }
+            else
+            {
+                EmptyText.Text = "No requests match the current filters.";
+            }
+        }
 
-        CountText.Text = _allRecords.Count == 0
-            ? "No requests yet"
+        var recordedText = _allRecords.Count == 0
+            ? (_inFlightRecords.Count > 0 ? "No completed requests yet" : "No requests yet")
             : _filteredRecords.Count == _allRecords.Count
                 ? $"{_allRecords.Count} recorded"
                 : $"Showing {_filteredRecords.Count} of {_allRecords.Count}";
 
-        ExportButton.IsEnabled = rows.Count > 0;
+        if (liveRows.Count > 0)
+        {
+            CountText.Text = _allRecords.Count == 0
+                ? $"{liveRows.Count} in flight"
+                : $"{liveRows.Count} in flight · {recordedText}";
+        }
+        else
+        {
+            CountText.Text = recordedText;
+        }
+
+        ExportButton.IsEnabled = _filteredRecords.Count > 0;
         ClearButton.IsEnabled = _allRecords.Count > 0;
     }
 
+    private static bool MatchesQuery(RequestRecord r, string query) =>
+        r.Model.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+        r.SessionId.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+        r.ProviderName.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+        r.ProviderId.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+        r.Path.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+        r.UpstreamUrl.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+        r.Method.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+        r.StatusCode.ToString(CultureInfo.InvariantCulture).Contains(query, StringComparison.Ordinal) ||
+        r.Error.Contains(query, StringComparison.OrdinalIgnoreCase);
+
+    private static bool MatchesQuery(InFlightRequest r, string query) =>
+        r.Model.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+        r.SessionId.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+        r.ProviderName.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+        r.ProviderId.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+        r.Path.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+        r.UpstreamUrl.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+        r.Method.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+        r.StatusCode.ToString(CultureInfo.InvariantCulture).Contains(query, StringComparison.Ordinal) ||
+        FormatHelper.InFlightPhaseLabel(r.Phase).Contains(query, StringComparison.OrdinalIgnoreCase);
+
     private async void ActivityList_ItemClick(object sender, ItemClickEventArgs e)
     {
-        if (e.ClickedItem is RequestRowViewModel row)
+        if (e.ClickedItem is not RequestRowViewModel row)
         {
-            await ShowDetailsAsync(row.Record);
+            return;
         }
+
+        if (row.IsInFlight)
+        {
+            await ShowInFlightDetailsAsync(row.RequestId);
+            return;
+        }
+
+        if (row.Record is { } record)
+        {
+            await ShowDetailsAsync(record);
+        }
+    }
+
+    private async Task ShowInFlightDetailsAsync(string requestId)
+    {
+        var snapshot = Services.Metrics.GetSnapshot();
+        var request = snapshot.InFlightRequests.FirstOrDefault(r => r.Id == requestId);
+        if (request is not null)
+        {
+            await ShowInFlightDetailsAsync(request);
+            return;
+        }
+
+        var completed = snapshot.Recent.FirstOrDefault(r => r.Id == requestId);
+        if (completed is not null)
+        {
+            await ShowDetailsAsync(completed);
+        }
+    }
+
+    private async Task ShowInFlightDetailsAsync(InFlightRequest request)
+    {
+        var panel = new StackPanel { Width = 520 };
+        var startedLocal = request.StartedUtc.ToLocalTime();
+        var elapsedMs = Math.Max(0.1, (DateTimeOffset.UtcNow - request.StartedUtc).TotalMilliseconds);
+        AddDetail(panel, "Started", startedLocal.ToString("yyyy-MM-dd HH:mm:ss.fff"));
+        AddDetail(panel, "Elapsed", FormatHelper.Latency(elapsedMs));
+        AddDetail(panel, "Phase", FormatHelper.InFlightPhaseLabel(request.Phase), valueBrushKey: "AccentBrush");
+        AddDetail(panel, "Request", $"{request.Method} {request.Path}");
+        AddDetail(panel, "Upstream URL", request.UpstreamUrl, monospace: true);
+        AddDetail(panel, "Provider", $"{request.ProviderName} ({request.ProviderId})");
+        AddDetail(panel, "Model", string.IsNullOrEmpty(request.Model) ? "—" : request.Model, monospace: true);
+
+        var status = request.StatusCode > 0
+            ? $"In flight · upstream HTTP {request.StatusCode}"
+            : "In flight";
+        AddDetail(panel, "Status", status, valueBrushKey: "AccentBrush");
+
+        var response = request.Streamed ? "Streaming SSE" : "Buffered";
+        if (request.FirstTokenMs is { } firstToken)
+        {
+            response += $" · first token {FormatHelper.Latency(firstToken)}";
+        }
+
+        AddDetail(panel, "Response", response);
+        AddDetail(
+            panel,
+            "Session",
+            string.IsNullOrEmpty(request.SessionId)
+                ? "Not determined yet"
+                : $"{request.SessionId}\n{FormatHelper.SessionSourceLabel(request.SessionSource)}",
+            monospace: false);
+        AddDetail(
+            panel,
+            "Plugins",
+            request.PluginNames.Count == 0
+                ? "No plugins ran for this request"
+                : string.Join(", ", request.PluginNames),
+            monospace: false);
+        AddDetail(
+            panel,
+            "Payload",
+            $"Request {FormatHelper.Bytes(request.RequestBytes)} · Response {FormatHelper.Bytes(request.ResponseBytes)} so far · body {(request.BodyModified ? "modified" : "unchanged")}");
+        AddDetail(panel, "Client User-Agent", string.IsNullOrEmpty(request.ClientUserAgent) ? "—" : request.ClientUserAgent, monospace: true);
+
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Title = "In-flight request",
+            Content = new ScrollViewer
+            {
+                Content = panel,
+                MaxHeight = 560,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            },
+            CloseButtonText = "Close",
+            DefaultButton = ContentDialogButton.Close,
+        };
+        await dialog.ShowAsync();
     }
 
     private async Task ShowDetailsAsync(RequestRecord record)

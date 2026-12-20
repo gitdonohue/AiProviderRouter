@@ -806,6 +806,127 @@ public class RouterIntegrationTests
     }
 
     [Fact]
+    public async Task In_flight_request_is_visible_until_the_upstream_completes()
+    {
+        await using var harness = await Harness.StartAsync();
+        var upstreamArrived = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseUpstream = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Upstream.Responder = async (_, context) =>
+        {
+            upstreamArrived.TrySetResult(true);
+            await releaseUpstream.Task;
+            context.Response.ContentType = "application/json";
+            await context.Response.WriteAsync("""{"id":"chatcmpl-live","object":"chat.completion","choices":[],"usage":{"prompt_tokens":4,"completion_tokens":2,"total_tokens":6}}""");
+        };
+
+        using var request = ChatRequest(
+            """{"model":"glm-5.3","messages":[{"role":"user","content":"slow request"}]}""",
+            userAgent: "LiveClient/1.0");
+        var sendTask = harness.Client.SendAsync(request);
+        try
+        {
+            Assert.True(await Eventually.TrueAsync(() =>
+            {
+                var snapshot = harness.Metrics.GetSnapshot();
+                return snapshot.InFlightRequests.Count == 1 &&
+                       snapshot.InFlightRequests[0].Phase == InFlightPhase.WaitingForUpstream;
+            }));
+
+            var snapshot = harness.Metrics.GetSnapshot();
+            Assert.Equal(1, snapshot.InFlight);
+            var live = Assert.Single(snapshot.InFlightRequests);
+            Assert.Equal("POST", live.Method);
+            Assert.Equal("/v1/chat/completions", live.Path);
+            Assert.Equal("opencode-go", live.ProviderId);
+            Assert.Equal("glm-5.3", live.Model);
+            Assert.Equal("LiveClient/1.0", live.ClientUserAgent);
+            Assert.False(live.Streamed);
+            Assert.NotEmpty(live.SessionId);
+            Assert.True(live.SessionInjected);
+            Assert.Contains(live.PluginNames, name => name.StartsWith("OpenCode Go Visual Studio Adaptor"));
+
+            Assert.True(await upstreamArrived.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+            releaseUpstream.TrySetResult(true);
+
+            using var response = await sendTask;
+            var body = await response.Content.ReadAsStringAsync();
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Contains("chatcmpl-live", body);
+
+            Assert.True(await Eventually.TrueAsync(() =>
+            {
+                var done = harness.Metrics.GetSnapshot();
+                return done.TotalRequests == 1 && done.InFlight == 0 && done.InFlightRequests.Count == 0;
+            }));
+        }
+        finally
+        {
+            releaseUpstream.TrySetResult(true);
+            try { await sendTask; } catch { /* ignore */ }
+        }
+    }
+
+    [Fact]
+    public async Task In_flight_streaming_request_reports_phase_progress_and_first_token()
+    {
+        await using var harness = await Harness.StartAsync();
+        var firstChunkSent = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseRest = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Upstream.Responder = async (_, context) =>
+        {
+            context.Response.StatusCode = 200;
+            context.Response.ContentType = "text/event-stream";
+            await context.Response.WriteAsync("data: {\"id\":\"chatcmpl-stream\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hi\"}}]}\n\n");
+            await context.Response.Body.FlushAsync();
+            firstChunkSent.TrySetResult(true);
+            await releaseRest.Task;
+            await context.Response.WriteAsync("data: [DONE]\n\n");
+            await context.Response.Body.FlushAsync();
+        };
+
+        using var request = ChatRequest(
+            """{"model":"glm-5.3","stream":true,"messages":[{"role":"user","content":"stream live"}]}""");
+        var responseTask = harness.Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+        HttpResponseMessage? response = null;
+        try
+        {
+            response = await responseTask;
+            Assert.True(await firstChunkSent.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.True(await Eventually.TrueAsync(() =>
+            {
+                var snapshot = harness.Metrics.GetSnapshot();
+                return snapshot.InFlightRequests.Count == 1 &&
+                       snapshot.InFlightRequests[0].Phase == InFlightPhase.StreamingResponse &&
+                       snapshot.InFlightRequests[0].ResponseBytes > 0 &&
+                       snapshot.InFlightRequests[0].FirstTokenMs is not null;
+            }));
+
+            var live = Assert.Single(harness.Metrics.GetSnapshot().InFlightRequests);
+            Assert.Equal(InFlightPhase.StreamingResponse, live.Phase);
+            Assert.Equal(200, live.StatusCode);
+            Assert.True(live.Streamed);
+            Assert.True(live.ResponseBytes > 0);
+            Assert.NotNull(live.FirstTokenMs);
+
+            releaseRest.TrySetResult(true);
+            var body = await response.Content.ReadAsStringAsync();
+            Assert.Contains("[DONE]", body);
+
+            Assert.True(await Eventually.TrueAsync(() =>
+            {
+                var done = harness.Metrics.GetSnapshot();
+                return done.TotalRequests == 1 && done.InFlight == 0 && done.InFlightRequests.Count == 0;
+            }));
+        }
+        finally
+        {
+            releaseRest.TrySetResult(true);
+            response?.Dispose();
+            try { await responseTask; } catch { /* ignore */ }
+        }
+    }
+
+    [Fact]
     public async Task Plugin_failure_fails_closed_with_500_plugin_error_and_never_calls_upstream()
     {
         await using var harness = await Harness.StartAsync();

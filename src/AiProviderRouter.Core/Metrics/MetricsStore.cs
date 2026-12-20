@@ -38,6 +38,7 @@ public sealed class MetricsStore : IAsyncDisposable
     private readonly object _gate = new();
     private readonly SemaphoreSlim _ioGate = new(1, 1);
     private readonly HashSet<string> _sessionSet;
+    private readonly Dictionary<string, InFlightRequest> _inFlightRequests = new(StringComparer.Ordinal);
     private readonly string _path;
     private PersistedMetrics _state;
     private CancellationTokenSource? _saveCts;
@@ -72,6 +73,59 @@ public sealed class MetricsStore : IAsyncDisposable
         RaiseChanged();
     }
 
+    /// <summary>Begins tracking a request and exposes its live metadata to the Activity page.</summary>
+    public void BeginRequest(RequestRecord record)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        lock (_gate)
+        {
+            _inFlight++;
+            _inFlightRequests[record.Id] = SnapshotInFlight(record, InFlightPhase.Preparing);
+            _version++;
+        }
+
+        RaiseChanged();
+    }
+
+    /// <summary>Refreshes the live snapshot of a tracked request when it moves to a new phase.</summary>
+    public void UpdateInFlight(RequestRecord record, InFlightPhase phase)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        lock (_gate)
+        {
+            if (!_inFlightRequests.ContainsKey(record.Id))
+            {
+                return;
+            }
+
+            _inFlightRequests[record.Id] = SnapshotInFlight(record, phase);
+            _version++;
+        }
+
+        RaiseChanged();
+    }
+
+    /// <summary>Updates progress counters without bumping the metrics version.</summary>
+    public void UpdateInFlightProgress(string requestId, long responseBytes, double? firstTokenMs)
+    {
+        if (string.IsNullOrEmpty(requestId))
+        {
+            return;
+        }
+
+        lock (_gate)
+        {
+            if (_inFlightRequests.TryGetValue(requestId, out var current))
+            {
+                _inFlightRequests[requestId] = current with
+                {
+                    ResponseBytes = responseBytes,
+                    FirstTokenMs = firstTokenMs,
+                };
+            }
+        }
+    }
+
     public void EndRequest(RequestRecord record)
     {
         ArgumentNullException.ThrowIfNull(record);
@@ -84,6 +138,7 @@ public sealed class MetricsStore : IAsyncDisposable
         lock (_gate)
         {
             _inFlight = Math.Max(0, _inFlight - 1);
+            _inFlightRequests.Remove(record.Id);
             _version++;
 
             var state = _state;
@@ -215,9 +270,36 @@ public sealed class MetricsStore : IAsyncDisposable
                 Buckets = buckets,
                 Models = models,
                 Recent = state.Recent.ToList(),
+                InFlightRequests = _inFlightRequests.Values
+                    .OrderByDescending(request => request.StartedUtc)
+                    .ToList(),
             };
         }
     }
+
+    private static InFlightRequest SnapshotInFlight(RequestRecord record, InFlightPhase phase) => new()
+    {
+        Id = record.Id,
+        StartedUtc = record.TimestampUtc,
+        Method = record.Method,
+        Path = record.Path,
+        UpstreamUrl = record.UpstreamUrl,
+        ProviderId = record.ProviderId,
+        ProviderName = record.ProviderName,
+        Model = record.Model,
+        StatusCode = record.StatusCode,
+        Phase = phase,
+        RequestBytes = record.RequestBytes,
+        ResponseBytes = record.ResponseBytes,
+        FirstTokenMs = record.FirstTokenMs,
+        Streamed = record.Streamed,
+        SessionId = record.SessionId,
+        SessionSource = record.SessionSource,
+        SessionInjected = record.SessionInjected,
+        BodyModified = record.BodyModified,
+        ClientUserAgent = record.ClientUserAgent,
+        PluginNames = record.PluginNames.ToArray(),
+    };
 
     public async Task ClearAsync()
     {
