@@ -72,10 +72,7 @@ public sealed class SettingsStore
             throw new ArgumentException("Port must be between 1024 and 65535.", nameof(settings));
         }
 
-        if (result.Providers is null || result.Providers.Count == 0)
-        {
-            throw new ArgumentException("At least one provider is required.", nameof(settings));
-        }
+        result.Providers ??= new List<ProviderProfile>();
 
         var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -116,19 +113,11 @@ public sealed class SettingsStore
             }
         }
 
-        var builtIn = result.Providers.FirstOrDefault(p => p.Id == RouterSettings.BuiltInOpenCodeGoId);
-        if (builtIn is null)
+        if (result.Providers.Count == 0)
         {
-            throw new ArgumentException("The built-in OpenCode Go provider cannot be removed.", nameof(settings));
+            result.ActiveProviderId = string.Empty;
         }
-
-        builtIn.IsBuiltIn = true;
-        if (string.IsNullOrWhiteSpace(builtIn.BaseUrl))
-        {
-            builtIn.BaseUrl = RouterSettings.BuiltInOpenCodeGoBaseUrl;
-        }
-
-        if (result.FindProvider(result.ActiveProviderId) is null)
+        else if (result.FindProvider(result.ActiveProviderId) is null)
         {
             result.ActiveProviderId = result.Providers[0].Id;
         }
@@ -186,20 +175,6 @@ public sealed class SettingsStore
     private RouterSettings SanitizeLoaded(RouterSettings loaded)
     {
         loaded.Providers ??= new List<ProviderProfile>();
-
-        var builtIn = loaded.Providers.FirstOrDefault(p => string.Equals(p.Id, RouterSettings.BuiltInOpenCodeGoId, StringComparison.OrdinalIgnoreCase));
-        if (builtIn is null)
-        {
-            loaded.Providers.Insert(0, RouterSettings.CreateDefault().Providers[0]);
-        }
-        else
-        {
-            builtIn.IsBuiltIn = true;
-            if (string.IsNullOrWhiteSpace(builtIn.BaseUrl))
-            {
-                builtIn.BaseUrl = RouterSettings.BuiltInOpenCodeGoBaseUrl;
-            }
-        }
 
         try
         {

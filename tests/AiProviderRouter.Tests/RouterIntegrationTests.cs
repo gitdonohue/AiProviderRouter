@@ -630,4 +630,57 @@ public class RouterIntegrationTests
         await modelsResponse.Content.ReadAsStringAsync();
         Assert.True(await Eventually.TrueAsync(() => harness.Metrics.GetSnapshot().TotalRequests == 1));
     }
+
+    [Fact]
+    public async Task Removing_all_providers_returns_503_until_another_is_added()
+    {
+        await using var harness = await Harness.StartAsync();
+        harness.Settings.Update(s =>
+        {
+            s.Providers.Clear();
+            s.ActiveProviderId = string.Empty;
+        });
+
+        using (var health = await harness.Client.GetAsync("/health"))
+        {
+            var json = await health.Content.ReadAsStringAsync();
+            Assert.Equal(HttpStatusCode.OK, health.StatusCode);
+            using var doc = JsonDocument.Parse(json);
+            Assert.Equal("No provider configured", doc.RootElement.GetProperty("activeProvider").GetString());
+            Assert.Equal(string.Empty, doc.RootElement.GetProperty("activeProviderId").GetString());
+        }
+
+        using (var request = ChatRequest("""{"model":"glm-5.3","messages":[{"role":"user","content":"no provider yet"}]}"""))
+        using (var response = await harness.Client.SendAsync(request))
+        {
+            var body = await response.Content.ReadAsStringAsync();
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+            using var doc = JsonDocument.Parse(body);
+            Assert.Equal("router_route_error", doc.RootElement.GetProperty("error").GetProperty("type").GetString());
+            Assert.Contains("No provider", doc.RootElement.GetProperty("error").GetProperty("message").GetString());
+        }
+
+        Assert.Empty(harness.Upstream.RequestList);
+
+        // OpenCode Go is not re-created behind the scenes; adding it back works like any other provider.
+        harness.Settings.Update(s =>
+        {
+            s.Providers.Add(new ProviderProfile
+            {
+                Id = RouterSettings.OpenCodeGoProviderId,
+                Name = "OpenCode Go",
+                BaseUrl = harness.Upstream.BaseUrl,
+            });
+            s.ActiveProviderId = RouterSettings.OpenCodeGoProviderId;
+        });
+
+        using (var request = ChatRequest("""{"model":"glm-5.3","messages":[{"role":"user","content":"provider is back"}]}"""))
+        using (var response = await harness.Client.SendAsync(request))
+        {
+            await response.Content.ReadAsStringAsync();
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
+
+        Assert.Single(harness.Upstream.RequestList);
+    }
 }

@@ -29,31 +29,77 @@ public sealed partial class ProvidersPage : Page
         var settings = Services.Settings.Current;
         var active = settings.GetActiveProvider();
 
-        ActiveNameText.Text = active.Name;
-        ActiveUrlText.Text = active.BaseUrl;
-        ActiveDescriptionText.Text = string.IsNullOrWhiteSpace(active.Description)
-            ? "Custom OpenAI-compatible upstream."
-            : active.Description;
-        if (active.UseStoredApiKey)
+        if (active is null)
         {
-            ActiveKeyModeText.Text = string.IsNullOrEmpty(active.ProtectedApiKey)
-                ? "Router-stored API key · no key stored yet (calls will return 503)"
-                : "Router-stored API key replaces the client's Authorization header";
-            ActiveKeyIcon.Glyph = "\uE72E";
+            ActiveStatePill.Visibility = Visibility.Collapsed;
+            ActiveNameText.Text = "No provider configured";
+            ActiveUrlText.Text = "Add a provider to start routing /v1/...";
+            ActiveDescriptionText.Text = "OpenCode Go is available as a preset, or add any OpenAI-compatible upstream.";
+            ActiveKeyModeText.Text = "No upstream configured";
+            ActiveKeyIcon.Glyph = "\uE946";
         }
         else
         {
-            ActiveKeyModeText.Text = "Forwarding each client's Authorization header";
-            ActiveKeyIcon.Glyph = "\uE72A";
+            ActiveStatePill.Visibility = Visibility.Visible;
+            ActiveStateText.Text = "RECEIVING TRAFFIC";
+            ActiveNameText.Text = active.Name;
+            ActiveUrlText.Text = active.BaseUrl;
+            ActiveDescriptionText.Text = string.IsNullOrWhiteSpace(active.Description)
+                ? "Custom OpenAI-compatible upstream."
+                : active.Description;
+            if (active.UseStoredApiKey)
+            {
+                ActiveKeyModeText.Text = string.IsNullOrEmpty(active.ProtectedApiKey)
+                    ? "Router-stored API key · no key stored yet (calls will return 503)"
+                    : "Router-stored API key replaces the client's Authorization header";
+                ActiveKeyIcon.Glyph = "\uE72E";
+            }
+            else
+            {
+                ActiveKeyModeText.Text = "Forwarding each client's Authorization header";
+                ActiveKeyIcon.Glyph = "\uE72A";
+            }
         }
 
         ActiveEndpointText.Text = Services.CurrentEndpointUrl;
 
         ProviderList.Children.Clear();
+        if (settings.Providers.Count == 0)
+        {
+            ProviderList.Children.Add(BuildEmptyProvidersCard());
+            return;
+        }
+
         foreach (var provider in settings.Providers)
         {
-            ProviderList.Children.Add(BuildProviderCard(provider, provider.Id == active.Id));
+            ProviderList.Children.Add(BuildProviderCard(provider, provider.Id == active?.Id));
         }
+    }
+
+    private static Border BuildEmptyProvidersCard()
+    {
+        var panel = new StackPanel { Spacing = 6 };
+        panel.Children.Add(new TextBlock
+        {
+            Text = "No providers configured",
+            FontSize = 15,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = ThemeHelper.GetBrush("PrimaryTextBrush"),
+        });
+        panel.Children.Add(new TextBlock
+        {
+            Text = "Calls to /v1/... return HTTP 503 until you add one. Use Add provider above to pick the OpenCode Go preset or configure any OpenAI-compatible upstream.",
+            FontSize = 13,
+            Foreground = ThemeHelper.GetBrush("SecondaryTextBrush"),
+            TextWrapping = TextWrapping.Wrap,
+        });
+        return new Border
+        {
+            Style = (Style)Application.Current.Resources["CardStyle"],
+            Padding = new Thickness(18),
+            Background = ThemeHelper.GetBrush("CardBackgroundSubtleBrush"),
+            Child = panel,
+        };
     }
 
     private Border BuildProviderCard(ProviderProfile provider, bool isActive)
@@ -107,11 +153,6 @@ public sealed partial class ProvidersPage : Page
         if (isActive)
         {
             titleRow.Children.Add(MakePill("ACTIVE", "SuccessBrush", "SuccessSoftBrush"));
-        }
-
-        if (provider.IsBuiltIn)
-        {
-            titleRow.Children.Add(MakePill("BUILT-IN", "SecondaryTextBrush", "NeutralSoftBrush"));
         }
 
         info.Children.Add(titleRow);
@@ -192,20 +233,17 @@ public sealed partial class ProvidersPage : Page
         editButton.Click += EditProvider_Click;
         actions.Children.Add(editButton);
 
-        if (!provider.IsBuiltIn)
+        var deleteButton = new Button
         {
-            var deleteButton = new Button
-            {
-                Tag = provider.Id,
-                CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(9, 7, 9, 7),
-                Content = new FontIcon { Glyph = "\uE74D", FontSize = 14 },
-            };
-            ToolTipService.SetToolTip(deleteButton, "Delete provider");
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(deleteButton, "Delete provider");
-            deleteButton.Click += DeleteProvider_Click;
-            actions.Children.Add(deleteButton);
-        }
+            Tag = provider.Id,
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(9, 7, 9, 7),
+            Content = new FontIcon { Glyph = "\uE74D", FontSize = 14 },
+        };
+        ToolTipService.SetToolTip(deleteButton, "Delete provider");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(deleteButton, "Delete provider");
+        deleteButton.Click += DeleteProvider_Click;
+        actions.Children.Add(deleteButton);
 
         Grid.SetColumn(actions, 2);
         grid.Children.Add(actions);
@@ -341,12 +379,19 @@ public sealed partial class ProvidersPage : Page
 
         var settings = Services.Settings.Current;
         var provider = settings.FindProvider(id);
-        if (provider is null || provider.IsBuiltIn)
+        if (provider is null)
         {
             return;
         }
 
         var isActive = settings.ActiveProviderId == provider.Id;
+        var remaining = settings.Providers.Count - 1;
+        var message = !isActive
+            ? $"Remove '{provider.Name}' from the router? Its stored key (if any) is removed as well."
+            : remaining == 0
+                ? $"'{provider.Name}' is the only provider and the active route. Deleting it leaves /v1/... unrouted (HTTP 503) until you add another provider. Its stored key (if any) is removed as well."
+                : $"'{provider.Name}' is the active route. Deleting it switches /v1/... to the next available provider. Its stored key (if any) is removed as well.";
+
         var dialog = new ContentDialog
         {
             XamlRoot = XamlRoot,
@@ -354,9 +399,7 @@ public sealed partial class ProvidersPage : Page
             Content = new TextBlock
             {
                 TextWrapping = TextWrapping.Wrap,
-                Text = isActive
-                    ? $"'{provider.Name}' is the active route. Deleting it switches /v1/... back to OpenCode Go. Its stored key (if any) is removed as well."
-                    : $"Remove '{provider.Name}' from the router? Its stored key (if any) is removed as well.",
+                Text = message,
             },
             PrimaryButtonText = "Delete",
             CloseButtonText = "Cancel",
@@ -375,7 +418,7 @@ public sealed partial class ProvidersPage : Page
                 s.Providers.RemoveAll(p => p.Id == id);
                 if (s.ActiveProviderId == id)
                 {
-                    s.ActiveProviderId = RouterSettings.BuiltInOpenCodeGoId;
+                    s.ActiveProviderId = s.Providers.FirstOrDefault()?.Id ?? string.Empty;
                 }
             });
             Render();
@@ -608,7 +651,6 @@ public sealed partial class ProvidersPage : Page
                     Name = name,
                     BaseUrl = normalizedUrl,
                     Description = string.IsNullOrWhiteSpace(description) ? "Custom OpenAI-compatible endpoint." : description,
-                    IsBuiltIn = existing?.IsBuiltIn ?? false,
                     UseStoredApiKey = useStored,
                     ProtectedApiKey = protectedKey,
                 };
@@ -643,7 +685,6 @@ public sealed partial class ProvidersPage : Page
                         throw new ArgumentException("That provider no longer exists.");
                     }
 
-                    added.IsBuiltIn = s.Providers[index].IsBuiltIn;
                     s.Providers[index] = added;
                 }
                 else

@@ -98,9 +98,9 @@ public sealed class RouterServer : IAsyncDisposable
                 version,
                 port,
                 endpoint = $"http://127.0.0.1:{port}/v1",
-                activeProviderId = active.Id,
-                activeProvider = active.Name,
-                upstreamBaseUrl = active.BaseUrl,
+                activeProviderId = active?.Id ?? string.Empty,
+                activeProvider = active?.Name ?? "No provider configured",
+                upstreamBaseUrl = active?.BaseUrl ?? string.Empty,
                 uptimeSeconds = Math.Round((DateTimeOffset.UtcNow - startedAt).TotalSeconds, 1),
             };
             context.Response.Headers.CacheControl = "no-store";
@@ -119,8 +119,8 @@ public sealed class RouterServer : IAsyncDisposable
                 version,
                 endpoint = $"http://127.0.0.1:{port}/v1",
                 health = "/health",
-                activeProviderId = active.Id,
-                activeProvider = active.Name,
+                activeProviderId = active?.Id ?? string.Empty,
+                activeProvider = active?.Name ?? "No provider configured",
             });
         });
 

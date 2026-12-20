@@ -7,7 +7,6 @@ public sealed class ProviderProfile
     public string Name { get; set; } = string.Empty;
     public string BaseUrl { get; set; } = string.Empty;
     public string Description { get; set; } = string.Empty;
-    public bool IsBuiltIn { get; set; }
 
     /// <summary>When true the router replaces the client's Authorization header with its own stored key.</summary>
     public bool UseStoredApiKey { get; set; }
@@ -21,7 +20,6 @@ public sealed class ProviderProfile
         Name = Name,
         BaseUrl = BaseUrl,
         Description = Description,
-        IsBuiltIn = IsBuiltIn,
         UseStoredApiKey = UseStoredApiKey,
         ProtectedApiKey = ProtectedApiKey,
     };
@@ -31,13 +29,13 @@ public sealed class ProviderProfile
 public sealed class RouterSettings
 {
     public const int CurrentSchemaVersion = 1;
-    public const string BuiltInOpenCodeGoId = "opencode-go";
-    public const string BuiltInOpenCodeGoBaseUrl = "https://opencode.ai/inference/go/openai/v1";
+    public const string OpenCodeGoProviderId = "opencode-go";
+    public const string OpenCodeGoBaseUrl = "https://opencode.ai/inference/go/openai/v1";
     public const string DefaultUserAgent = "AiProviderRouter/1.0 (Visual Studio Copilot)";
 
     public int SchemaVersion { get; set; } = CurrentSchemaVersion;
     public int Port { get; set; } = 8787;
-    public string ActiveProviderId { get; set; } = BuiltInOpenCodeGoId;
+    public string ActiveProviderId { get; set; } = OpenCodeGoProviderId;
     public List<ProviderProfile> Providers { get; set; } = new();
 
     public bool InjectSessionHeader { get; set; } = true;
@@ -54,14 +52,13 @@ public sealed class RouterSettings
         {
             new()
             {
-                Id = BuiltInOpenCodeGoId,
+                Id = OpenCodeGoProviderId,
                 Name = "OpenCode Go",
-                BaseUrl = BuiltInOpenCodeGoBaseUrl,
+                BaseUrl = OpenCodeGoBaseUrl,
                 Description = "OpenCode Go subscription endpoint (OpenAI-compatible).",
-                IsBuiltIn = true,
             },
         },
-        ActiveProviderId = BuiltInOpenCodeGoId,
+        ActiveProviderId = OpenCodeGoProviderId,
     };
 
     public ProviderProfile? FindProvider(string? id)
@@ -74,30 +71,14 @@ public sealed class RouterSettings
         return Providers.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase));
     }
 
-    public ProviderProfile GetActiveProvider()
-    {
-        var active = FindProvider(ActiveProviderId);
-        if (active is not null)
-        {
-            return active;
-        }
-
-        if (Providers.Count == 0)
-        {
-            var builtIn = CreateDefault().Providers[0];
-            Providers.Add(builtIn);
-            return builtIn;
-        }
-
-        return Providers[0];
-    }
+    public ProviderProfile? GetActiveProvider() => FindProvider(ActiveProviderId) ?? Providers.FirstOrDefault();
 
     public RouterSettings Clone() => new()
     {
         SchemaVersion = SchemaVersion,
         Port = Port,
         ActiveProviderId = ActiveProviderId,
-        Providers = Providers.Select(p => p.Clone()).ToList(),
+        Providers = Providers?.Select(p => p.Clone()).ToList() ?? new List<ProviderProfile>(),
         InjectSessionHeader = InjectSessionHeader,
         OverrideUserAgent = OverrideUserAgent,
         UserAgent = UserAgent,
@@ -114,7 +95,7 @@ public static class ProviderPresets
 {
     public static IReadOnlyList<ProviderPreset> All { get; } = new List<ProviderPreset>
     {
-        new("opencode-go", "OpenCode Go", RouterSettings.BuiltInOpenCodeGoBaseUrl, "OpenCode Go subscription endpoint (OpenAI-compatible)."),
+        new("opencode-go", "OpenCode Go", RouterSettings.OpenCodeGoBaseUrl, "OpenCode Go subscription endpoint (OpenAI-compatible)."),
         new("opencode-payg", "OpenCode (pay-as-you-go)", "https://opencode.ai/inference/openai/v1", "OpenCode Console pay-as-you-go endpoint (OpenAI-compatible)."),
         new("openai", "OpenAI", "https://api.openai.com/v1", "OpenAI platform API."),
         new("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", "OpenRouter's OpenAI-compatible gateway."),

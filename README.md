@@ -22,7 +22,7 @@ AiProvider Router injects a **stable per-conversation** `x-opencode-session` (an
 - **Local endpoint** — Kestrel on `127.0.0.1:8787` (loopback only, configurable port). OpenAI-compatible paths under `/v1/...`: Chat Completions, Responses, Models, Embeddings and any future `/v1/*` route are passed through.
 - **Fixes `400 MissingSessionID`** — derives `ses_<32 hex>` from the first user message, so it stays stable across turns even when system prompts change; also understands `prompt_cache_key`, `session_id` / `conversation_id` / `thread_id`, `metadata.*`, and Responses API `previous_response_id` chains. An existing `x-opencode-session` from the client is always preserved.
 - **Honest `User-Agent`** — replaces generic SDK user agents with a configurable value (`AiProviderRouter/1.0 (Visual Studio Copilot)` by default), as OpenCode Go asks clients to identify themselves.
-- **Multiple providers, one endpoint** — manage provider profiles (OpenCode Go built in, plus presets for OpenCode pay-as-you-go, OpenAI, OpenRouter, Ollama and custom URLs). Switch the active route with one click; every provider also gets a dedicated prefix `/p/{provider-id}/v1/...`.
+- **Multiple providers, one endpoint** - manage provider profiles with presets for OpenCode Go, OpenCode pay-as-you-go, OpenAI, OpenRouter, Ollama and custom URLs. OpenCode Go starts as the default profile on first run but is not special: it can be edited or deleted like any other provider. Switch the active route with one click; every provider also gets a dedicated prefix `/p/{provider-id}/v1/...`.
 - **API key flexibility** - forward the key each client sends (default; Visual Studio already holds your OpenCode key) or store a per-provider key encrypted with Windows DPAPI that replaces the client's `Authorization` header.
 - **Tray icon** — closing the window hides it to the notification area; the router keeps serving. Tray menu: Open, Start/Stop router, Copy endpoint URL, Open data folder, Exit. Double-click reopens; launching the `.exe` again brings the running instance to the front.
 - **Observability** — live dashboard (requests, success rate, average latency and first-token latency, prompt/completion/cached tokens, sessions routed, 30-minute request-volume chart, top models, recent requests) and an Activity log with filters, request details and CSV export.
@@ -153,7 +153,7 @@ Prompt and completion **content is never stored or logged**. Metrics are persist
 - **Listen port** - 1024-65535; saving while running restarts Kestrel on the new port. If a client such as Visual Studio already points at the router, update its base URL to the new port.
 - **Start router when the app launches** — default on.
 - **Inject x-opencode-session**, **Override User-Agent** + value, **Request token usage on streaming calls** — applied live to subsequent requests.
-- **Provider profiles** — add/edit/delete, activate, choose key mode. Built-in OpenCode Go cannot be deleted. The OpenCode Go preset fills the right URL; custom providers accept any OpenAI-compatible base URL.
+- **Provider profiles** - add/edit/delete, activate, choose key mode. Every provider, including the default OpenCode Go profile, is a regular editable/deletable entry; the OpenCode Go preset is available when adding a provider. If you delete every provider, `/v1/...` returns HTTP 503 until you add one.
 - **Stored API keys** — encrypted with Windows DPAPI (current-user scope) before being written to `settings.json`; plaintext never touches disk. If DPAPI decryption fails (for example, the file was copied from another Windows account), calls return `503 router_key_error`.
 
 ## Local data
@@ -186,7 +186,7 @@ src/
                                     auto-start, app log
     ViewModels/, UiHelpers.cs       Row view models, formatting, theme brush lookup
 tests/
-  AiProviderRouter.Tests/           xUnit tests (46 tests)
+  AiProviderRouter.Tests/           xUnit tests (48 tests)
 tools/generate-icons.ps1            Generates AppIcon.ico / AppIconStopped.ico / AppIcon.png
 ```
 

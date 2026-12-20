@@ -7,7 +7,7 @@ namespace AiProviderRouter.Tests;
 public class SettingsAndProtectionTests
 {
     [Fact]
-    public void Defaults_contain_builtin_opencode_go_provider()
+    public void Defaults_contain_opencode_go_as_a_regular_provider()
     {
         using var temp = new TempDirectory();
         var store = new SettingsStore(temp.Path);
@@ -16,13 +16,56 @@ public class SettingsAndProtectionTests
         Assert.Equal(8787, settings.Port);
         Assert.Equal("opencode-go", settings.ActiveProviderId);
         var provider = settings.GetActiveProvider();
+        Assert.NotNull(provider);
+        Assert.Equal("opencode-go", provider!.Id);
         Assert.Equal("OpenCode Go", provider.Name);
         Assert.Equal("https://opencode.ai/inference/go/openai/v1", provider.BaseUrl);
-        Assert.True(provider.IsBuiltIn);
         Assert.True(settings.InjectSessionHeader);
         Assert.True(settings.OverrideUserAgent);
         Assert.Equal(RouterSettings.DefaultUserAgent, settings.UserAgent);
         Assert.True(File.Exists(store.FilePath));
+    }
+
+    [Fact]
+    public void OpenCode_go_can_be_removed_and_empty_provider_lists_roundtrip()
+    {
+        using var temp = new TempDirectory();
+        var store = new SettingsStore(temp.Path);
+
+        store.Update(s =>
+        {
+            s.Providers.Clear();
+            s.ActiveProviderId = RouterSettings.OpenCodeGoProviderId;
+        });
+
+        var loaded = new SettingsStore(temp.Path).Current;
+        Assert.Empty(loaded.Providers);
+        Assert.Equal(string.Empty, loaded.ActiveProviderId);
+        Assert.Null(loaded.GetActiveProvider());
+
+        // Adding another provider while ActiveProviderId still names the removed one selects the new provider.
+        store.Update(s =>
+        {
+            s.Providers.Add(new ProviderProfile { Id = "openrouter", Name = "OpenRouter", BaseUrl = "https://openrouter.ai/api/v1" });
+        });
+        Assert.Equal("openrouter", new SettingsStore(temp.Path).Current.ActiveProviderId);
+
+        // Re-adding OpenCode Go works like any provider, and removing it leaves the other provider active.
+        store.Update(s =>
+        {
+            s.Providers.Add(new ProviderProfile { Id = RouterSettings.OpenCodeGoProviderId, Name = "OpenCode Go", BaseUrl = RouterSettings.OpenCodeGoBaseUrl });
+            s.ActiveProviderId = RouterSettings.OpenCodeGoProviderId;
+        });
+        store.Update(s =>
+        {
+            s.Providers.RemoveAll(p => p.Id == RouterSettings.OpenCodeGoProviderId);
+            s.ActiveProviderId = s.Providers.FirstOrDefault()?.Id ?? string.Empty;
+        });
+
+        var afterDelete = store.Current;
+        var remaining = Assert.Single(afterDelete.Providers);
+        Assert.Equal("openrouter", remaining.Id);
+        Assert.Equal("openrouter", afterDelete.ActiveProviderId);
     }
 
     [Fact]
@@ -74,7 +117,7 @@ public class SettingsAndProtectionTests
     }
 
     [Fact]
-    public void Validation_rejects_missing_builtin_bad_port_and_duplicates()
+    public void Validation_allows_empty_providers_but_rejects_bad_port_and_duplicates()
     {
         var settings = RouterSettings.CreateDefault();
         settings.Port = 80;
@@ -82,7 +125,16 @@ public class SettingsAndProtectionTests
 
         settings = RouterSettings.CreateDefault();
         settings.Providers.Clear();
-        Assert.Throws<ArgumentException>(() => SettingsStore.PrepareForSave(settings));
+        var empty = SettingsStore.PrepareForSave(settings);
+        Assert.Empty(empty.Providers);
+        Assert.Equal(string.Empty, empty.ActiveProviderId);
+
+        settings = RouterSettings.CreateDefault();
+        settings.Providers[0].Id = "renamed-provider";
+        var withoutOpenCodeGo = SettingsStore.PrepareForSave(settings);
+        var onlyProvider = Assert.Single(withoutOpenCodeGo.Providers);
+        Assert.Equal("renamed-provider", onlyProvider.Id);
+        Assert.Equal("renamed-provider", withoutOpenCodeGo.ActiveProviderId);
 
         settings = RouterSettings.CreateDefault();
         settings.Providers.Add(new ProviderProfile { Id = "dup", Name = "Dup", BaseUrl = "https://example.com/v1" });
@@ -104,7 +156,7 @@ public class SettingsAndProtectionTests
         var store = new SettingsStore(temp.Path);
 
         Assert.NotNull(store.LoadWarning);
-        Assert.Equal(RouterSettings.BuiltInOpenCodeGoId, store.Current.ActiveProviderId);
+        Assert.Equal(RouterSettings.OpenCodeGoProviderId, store.Current.ActiveProviderId);
         Assert.Contains(Directory.GetFiles(temp.Path), f => f.Contains(".corrupt-"));
     }
 

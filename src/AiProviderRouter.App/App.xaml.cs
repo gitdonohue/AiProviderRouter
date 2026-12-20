@@ -222,7 +222,7 @@ public partial class App : Application
         var status = Services.Router.Status;
         var settings = Services.Settings.Current;
         var port = status.IsRunning ? status.Port : settings.Port;
-        Tray.SetRouterState(status.IsRunning, port, settings.GetActiveProvider().Name);
+        Tray.SetRouterState(status.IsRunning, port, settings.GetActiveProvider()?.Name ?? "No provider");
     }
 
     private void OnUnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs e)
