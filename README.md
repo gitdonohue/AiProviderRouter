@@ -1,13 +1,10 @@
 # AiProvider Router
 
-AiProvider Router is a Windows tray app that puts a local, OpenAI-compatible endpoint in front of the AI providers you use. Point your clients at `http://127.0.0.1:8787/v1`, switch between providers without changing client settings, and watch usage from a built-in dashboard.
+AiProvider Router is a Windows tray app that sits between your AI clients and the AI providers you use, transforming messages as they pass through. Point your clients at `http://127.0.0.1:8787/v1`, switch between providers without changing client settings, and watch usage from a built-in dashboard.
 
-It runs quietly on your own PC and listens only on loopback, so nothing is exposed to your network. Sandboxed plugins can adapt requests and responses on the way through — for example adding provider-specific headers, changing payloads, or contributing provider presets.
+The value is in its sandboxed plugins: they can adapt requests and responses on the way through — for example adding provider-specific headers, changing payloads, or contributing provider presets — so a client can work with a provider it otherwise couldn't. The router runs quietly on your own PC and listens only on loopback, so nothing is exposed to your network.
 
-```text
-Your AI client ──► http://127.0.0.1:8787/v1 ──► AiProvider Router ──► OpenCode Go
-(e.g. Visual Studio 2026 Copilot)     optional plugins + usage tracking    (or any other provider)
-```
+![AiProvider Router diagram](docs/router-diagram.svg)
 
 ![Dashboard](docs/screenshots/dashboard.png)
 
