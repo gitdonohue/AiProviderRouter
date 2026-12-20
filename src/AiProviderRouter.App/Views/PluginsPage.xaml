@@ -1,0 +1,69 @@
+<Page
+    x:Class="AiProviderRouter.App.Views.PluginsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Background="Transparent">
+
+    <ScrollViewer>
+        <StackPanel Padding="32,22,32,32" Spacing="18">
+            <Grid>
+                <StackPanel>
+                    <TextBlock Text="Plugins" Style="{StaticResource PageTitleStyle}" />
+                    <TextBlock
+                        Text="Sandboxed WIT/WebAssembly transforms for outgoing provider requests and incoming responses"
+                        Style="{StaticResource PageSubtitleStyle}"
+                        Margin="0,4,0,0"
+                        MaxWidth="760"
+                        HorizontalAlignment="Left" />
+                </StackPanel>
+                <Button
+                    Click="InstallPackage_Click"
+                    AutomationProperties.Name="Install plugin package"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Center"
+                    CornerRadius="8"
+                    Padding="14,9"
+                    Style="{StaticResource AccentButtonStyle}">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE896;" FontSize="13" />
+                        <TextBlock Text="Install package…" FontSize="13" />
+                    </StackPanel>
+                </Button>
+            </Grid>
+
+            <InfoBar
+                x:Name="BundledWarning"
+                Title="Bundled OpenCode Go Visual Studio Adaptor is not installed"
+                Message="OpenCode Go clients will not receive x-opencode-session until this plugin is installed and enabled for the provider."
+                Severity="Warning"
+                IsClosable="False"
+                IsOpen="False">
+                <InfoBar.ActionButton>
+                    <Button Content="Install bundled" Click="InstallBundled_Click" CornerRadius="8" />
+                </InfoBar.ActionButton>
+            </InfoBar>
+
+            <InfoBar x:Name="ErrorInfoBar" Severity="Error" IsClosable="True" IsOpen="False" />
+
+            <StackPanel x:Name="PluginList" Spacing="12" />
+
+            <Border Style="{StaticResource CardStyle}" Background="{ThemeResource CardBackgroundSubtleBrush}">
+                <Grid ColumnSpacing="14">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Border Width="34" Height="34" CornerRadius="10" Background="{ThemeResource NeutralSoftBrush}" VerticalAlignment="Top">
+                        <FontIcon Glyph="&#xE90F;" FontSize="16" Foreground="{ThemeResource SecondaryTextBrush}" />
+                    </Border>
+                    <StackPanel Grid.Column="1" Spacing="4">
+                        <TextBlock Text="Fail-closed, ordered transformations" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource PrimaryTextBrush}" />
+                        <TextBlock
+                            Text="Outgoing hooks run top to bottom; incoming response hooks run in reverse order. A plugin that traps, times out or returns invalid output fails the request locally instead of being silently skipped. Local packages are stored under the data folder; installed plugin state lives in plugins.json."
+                            Style="{StaticResource SectionSubtitleStyle}" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</Page>

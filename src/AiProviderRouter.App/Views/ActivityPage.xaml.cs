@@ -183,8 +183,15 @@ public sealed partial class ActivityPage : Page
             monospace: false);
         AddDetail(
             panel,
+            "Plugins",
+            record.PluginInvocations.Count == 0 && record.PluginNames.Count == 0
+                ? "No plugins ran for this request"
+                : BuildPluginSummary(record),
+            monospace: false);
+        AddDetail(
+            panel,
             "Payload",
-            $"Request {FormatHelper.Bytes(record.RequestBytes)} · Response {FormatHelper.Bytes(record.ResponseBytes)} · usage option {(record.BodyModified ? "added by router" : "unchanged")}");
+            $"Request {FormatHelper.Bytes(record.RequestBytes)} · Response {FormatHelper.Bytes(record.ResponseBytes)} · body {(record.BodyModified ? "modified" : "unchanged")}");
         AddDetail(panel, "Client User-Agent", string.IsNullOrEmpty(record.ClientUserAgent) ? "—" : record.ClientUserAgent, monospace: true);
         if (!string.IsNullOrEmpty(record.Error))
         {
@@ -206,6 +213,33 @@ public sealed partial class ActivityPage : Page
             DefaultButton = ContentDialogButton.Close,
         };
         await dialog.ShowAsync();
+    }
+
+    private static string BuildPluginSummary(RequestRecord record)
+    {
+        if (record.PluginInvocations.Count == 0)
+        {
+            return string.Join(", ", record.PluginNames);
+        }
+
+        var lines = new List<string>();
+        foreach (var invocation in record.PluginInvocations)
+        {
+            var line = $"{invocation.DisplayName} · {invocation.Hook} ×{invocation.Count} · {FormatHelper.Latency(invocation.DurationMs)}";
+            if (invocation.Modified)
+            {
+                line += " · modified";
+            }
+
+            if (!string.IsNullOrEmpty(invocation.Error))
+            {
+                line += "\n  " + invocation.Error;
+            }
+
+            lines.Add(line);
+        }
+
+        return string.Join("\n", lines);
     }
 
     private static void AddDetail(StackPanel panel, string label, string value, bool monospace = false, string? valueBrushKey = null)
@@ -288,9 +322,10 @@ public sealed partial class ActivityPage : Page
     private static string BuildCsv(IEnumerable<RequestRecord> records)
     {
         var builder = new StringBuilder();
-        builder.AppendLine("timestampUtc,method,path,upstreamUrl,providerId,providerName,model,statusCode,outcome,durationMs,firstTokenMs,streamed,promptTokens,completionTokens,totalTokens,cachedTokens,sessionId,sessionSource,sessionInjected,bodyModified,requestBytes,responseBytes,clientUserAgent,error");
+        builder.AppendLine("timestampUtc,method,path,upstreamUrl,providerId,providerName,model,statusCode,outcome,durationMs,firstTokenMs,streamed,promptTokens,completionTokens,totalTokens,cachedTokens,sessionId,sessionSource,sessionInjected,bodyModified,requestBytes,responseBytes,clientUserAgent,plugins,error");
         foreach (var record in records)
         {
+            var plugins = string.Join("; ", record.PluginInvocations.Select(p => $"{p.PluginId}@{p.PluginVersion} [{p.Hook} x{p.Count}, {p.DurationMs.ToString("0.###", CultureInfo.InvariantCulture)}ms{(p.Modified ? ", modified" : string.Empty)}]").DefaultIfEmpty(string.Join("; ", record.PluginNames)));
             var fields = new[]
             {
                 record.TimestampUtc.ToString("O", CultureInfo.InvariantCulture),
@@ -316,6 +351,7 @@ public sealed partial class ActivityPage : Page
                 record.RequestBytes.ToString(CultureInfo.InvariantCulture),
                 record.ResponseBytes.ToString(CultureInfo.InvariantCulture),
                 record.ClientUserAgent,
+                plugins,
                 record.Error,
             };
             builder.AppendLine(string.Join(",", fields.Select(EscapeCsv)));

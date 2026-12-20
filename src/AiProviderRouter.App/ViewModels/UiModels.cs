@@ -1,5 +1,6 @@
 using AiProviderRouter.Core.Metrics;
 using AiProviderRouter.Core.Models;
+using AiProviderRouter.Core.Plugins;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 
@@ -108,3 +109,51 @@ public sealed class ModelRowViewModel
 }
 
 public sealed record ChartBar(DateTimeOffset StartLocal, int Requests, int Errors);
+
+public sealed class PluginLogRowViewModel
+{
+    public PluginLogRowViewModel(PluginLogEntry entry, ElementTheme theme)
+    {
+        TimeText = entry.TimestampUtc.ToLocalTime().ToString("HH:mm:ss.fff");
+        PluginText = string.IsNullOrEmpty(entry.PluginVersion)
+            ? (string.IsNullOrEmpty(entry.PluginId) ? "router" : entry.PluginId)
+            : $"{entry.PluginId} {entry.PluginVersion}";
+        PluginTooltip = PluginText;
+        Message = entry.Message;
+        LevelText = entry.Level.ToUpperInvariant();
+
+        var meta = new List<string>();
+        if (!string.IsNullOrEmpty(entry.Hook)) meta.Add(entry.Hook);
+        if (!string.IsNullOrEmpty(entry.RequestId)) meta.Add("req " + entry.RequestId);
+        MetaText = meta.Count == 0 ? "—" : string.Join(" · ", meta);
+
+        switch (entry.Level)
+        {
+            case "error":
+                LevelForeground = ThemeHelper.GetBrush(theme, "DangerBrush");
+                LevelBackground = ThemeHelper.GetBrush(theme, "DangerSoftBrush");
+                break;
+            case "warn":
+                LevelForeground = ThemeHelper.GetBrush(theme, "WarningBrush");
+                LevelBackground = ThemeHelper.GetBrush(theme, "WarningSoftBrush");
+                break;
+            case "debug":
+                LevelForeground = ThemeHelper.GetBrush(theme, "SecondaryTextBrush");
+                LevelBackground = ThemeHelper.GetBrush(theme, "NeutralSoftBrush");
+                break;
+            default:
+                LevelForeground = ThemeHelper.GetBrush(theme, "AccentBrush");
+                LevelBackground = ThemeHelper.GetBrush(theme, "AccentSoftBrush");
+                break;
+        }
+    }
+
+    public string TimeText { get; }
+    public string PluginText { get; }
+    public string PluginTooltip { get; }
+    public string LevelText { get; }
+    public Brush LevelForeground { get; }
+    public Brush LevelBackground { get; }
+    public string Message { get; }
+    public string MetaText { get; }
+}

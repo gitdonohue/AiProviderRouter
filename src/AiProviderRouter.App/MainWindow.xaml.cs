@@ -116,6 +116,7 @@ public sealed partial class MainWindow : Window
     {
         "dashboard" => App.Current.MainWindow?.DashboardItem,
         "providers" => App.Current.MainWindow?.ProvidersItem,
+        "plugins" => App.Current.MainWindow?.PluginsItem,
         "activity" => App.Current.MainWindow?.ActivityItem,
         "settings" => App.Current.MainWindow?.SettingsItem,
         _ => null,
@@ -124,6 +125,7 @@ public sealed partial class MainWindow : Window
     private static Type PageTypeFor(string tag) => tag switch
     {
         "providers" => typeof(ProvidersPage),
+        "plugins" => typeof(PluginsPage),
         "activity" => typeof(ActivityPage),
         "settings" => typeof(SettingsPage),
         _ => typeof(DashboardPage),

@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace AiProviderRouter.Core.Models;
 
 /// <summary>One upstream that the local endpoint can route to.</summary>
@@ -28,7 +30,7 @@ public sealed class ProviderProfile
 /// <summary>All user-configurable router behavior.</summary>
 public sealed class RouterSettings
 {
-    public const int CurrentSchemaVersion = 1;
+    public const int CurrentSchemaVersion = 2;
     public const string OpenCodeGoProviderId = "opencode-go";
     public const string OpenCodeGoBaseUrl = "https://opencode.ai/inference/go/openai/v1";
     public const string DefaultUserAgent = "AiProviderRouter/1.0 (Visual Studio Copilot)";
@@ -38,13 +40,21 @@ public sealed class RouterSettings
     public string ActiveProviderId { get; set; } = OpenCodeGoProviderId;
     public List<ProviderProfile> Providers { get; set; } = new();
 
-    public bool InjectSessionHeader { get; set; } = true;
+    /// <summary>
+    /// Schema 1 persisted the built-in session toggle. The first plugin-manager startup consumes
+    /// this value to choose the bundled OpenCode Go plugin's initial enabled state, then clears it.
+    /// </summary>
+    [JsonPropertyName("injectSessionHeader")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? LegacyInjectSessionHeader { get; set; }
+
     public bool OverrideUserAgent { get; set; } = true;
     public string UserAgent { get; set; } = DefaultUserAgent;
     public bool InjectStreamUsageOption { get; set; } = true;
 
     public bool StartRouterOnLaunch { get; set; } = true;
     public bool StartWithWindows { get; set; }
+    public bool DeveloperMode { get; set; }
 
     public static RouterSettings CreateDefault() => new()
     {
@@ -79,12 +89,13 @@ public sealed class RouterSettings
         Port = Port,
         ActiveProviderId = ActiveProviderId,
         Providers = Providers?.Select(p => p.Clone()).ToList() ?? new List<ProviderProfile>(),
-        InjectSessionHeader = InjectSessionHeader,
+        LegacyInjectSessionHeader = LegacyInjectSessionHeader,
         OverrideUserAgent = OverrideUserAgent,
         UserAgent = UserAgent,
         InjectStreamUsageOption = InjectStreamUsageOption,
         StartRouterOnLaunch = StartRouterOnLaunch,
         StartWithWindows = StartWithWindows,
+        DeveloperMode = DeveloperMode,
     };
 }
 

@@ -1,7 +1,8 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
@@ -24,6 +25,15 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\AiProviderRouter.Core\AiProviderRouter.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="..\fixtures\plugins\test-transform\plugin.json" Link="plugins\test-transform\plugin.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\fixtures\plugins\test-transform\test-transform.wasm" Link="plugins\test-transform\test-transform.wasm">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
   </ItemGroup>
 
 </Project>

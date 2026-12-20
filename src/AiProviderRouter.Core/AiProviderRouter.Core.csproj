@@ -12,6 +12,16 @@
 
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Wasmtime" Version="51.0.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="..\..\plugins\opencode-go-session\plugin.json" Link="plugins\opencode-go-session\plugin.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\..\plugins\opencode-go-session\opencode-go-session.wasm" Link="plugins\opencode-go-session\opencode-go-session.wasm">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
   </ItemGroup>
 
 </Project>

@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "test-transform",
+  "name": "Test transform",
+  "version": "0.1.0",
+  "description": "Deterministic fixture component used by the plugin tests.",
+  "apiVersion": "0.1.0",
+  "component": "test-transform.wasm",
+  "publisher": "AiProviderRouter tests",
+  "hooks": [
+    "outgoing-request",
+    "incoming-response",
+    "incoming-response-chunk"
+  ],
+  "permissions": [
+    "request.headers.read",
+    "request.headers.write",
+    "request.body.read",
+    "request.body.write",
+    "response.headers.read",
+    "response.headers.write",
+    "response.body.read",
+    "response.body.write"
+  ]
+}

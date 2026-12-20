@@ -1,3 +1,5 @@
+using AiProviderRouter.Core.Plugins;
+
 namespace AiProviderRouter.Core.Models;
 
 public enum RequestOutcome
@@ -46,6 +48,8 @@ public sealed class RequestRecord
     public bool BodyModified { get; set; }
     public string ClientUserAgent { get; set; } = string.Empty;
     public string Error { get; set; } = string.Empty;
+    public List<string> PluginNames { get; set; } = new();
+    public List<PluginInvocationRecord> PluginInvocations { get; set; } = new();
 
     public bool IsFailure => Outcome is RequestOutcome.HttpError or RequestOutcome.UpstreamError;
     public bool IsCanceled => Outcome == RequestOutcome.Canceled;

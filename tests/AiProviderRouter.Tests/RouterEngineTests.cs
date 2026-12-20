@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using AiProviderRouter.Core.Configuration;
 using AiProviderRouter.Core.Metrics;
+using AiProviderRouter.Core.Plugins;
 using AiProviderRouter.Core.Proxy;
 
 namespace AiProviderRouter.Tests;
@@ -14,7 +15,8 @@ public class RouterEngineTests
         using var temp = new TempDirectory();
         var settings = new SettingsStore(temp.Path);
         var metrics = new MetricsStore(temp.Path);
-        await using var engine = new RouterEngine(settings, metrics);
+        using var plugins = new PluginManager(settings);
+        await using var engine = new RouterEngine(settings, metrics, plugins);
 
         var statusChanges = 0;
         engine.StatusChanged += (_, _) => Interlocked.Increment(ref statusChanges);

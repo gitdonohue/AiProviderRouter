@@ -20,7 +20,8 @@ public class SettingsAndProtectionTests
         Assert.Equal("opencode-go", provider!.Id);
         Assert.Equal("OpenCode Go", provider.Name);
         Assert.Equal("https://opencode.ai/inference/go/openai/v1", provider.BaseUrl);
-        Assert.True(settings.InjectSessionHeader);
+        Assert.Null(settings.LegacyInjectSessionHeader);
+        Assert.False(settings.DeveloperMode);
         Assert.True(settings.OverrideUserAgent);
         Assert.Equal(RouterSettings.DefaultUserAgent, settings.UserAgent);
         Assert.True(File.Exists(store.FilePath));

@@ -5,6 +5,7 @@ using System.Text.Json;
 using AiProviderRouter.Core.Configuration;
 using AiProviderRouter.Core.Metrics;
 using AiProviderRouter.Core.Models;
+using AiProviderRouter.Core.Plugins;
 using AiProviderRouter.Core.Proxy;
 using AiProviderRouter.Core.Sessions;
 using Microsoft.AspNetCore.Builder;
@@ -157,6 +158,7 @@ public class RouterIntegrationTests
         public required MockUpstream Upstream { get; init; }
         public required SettingsStore Settings { get; init; }
         public required MetricsStore Metrics { get; init; }
+        public required PluginManager Plugins { get; init; }
         public required RouterServer Server { get; init; }
         public required HttpClient Client { get; init; }
         public string Endpoint => $"http://127.0.0.1:{Server.Port}";
@@ -174,7 +176,8 @@ public class RouterIntegrationTests
                 s.UserAgent = "TestRouter/1.0 (integration-test)";
             });
             var metrics = new MetricsStore(temp.Path);
-            var server = new RouterServer(settings, metrics);
+            var plugins = new PluginManager(settings);
+            var server = new RouterServer(settings, metrics, plugins);
             await server.StartAsync(port);
             var client = new HttpClient
             {
@@ -187,6 +190,7 @@ public class RouterIntegrationTests
                 Upstream = upstream,
                 Settings = settings,
                 Metrics = metrics,
+                Plugins = plugins,
                 Server = server,
                 Client = client,
             };
@@ -196,6 +200,7 @@ public class RouterIntegrationTests
         {
             Client.Dispose();
             await Server.DisposeAsync();
+            Plugins.Dispose();
             await Metrics.DisposeAsync();
             await Upstream.DisposeAsync();
             Temp.Dispose();
@@ -251,7 +256,7 @@ public class RouterIntegrationTests
         Assert.Contains("Hel", streamBody);
         Assert.Contains("[DONE]", streamBody);
 
-        var expectedSession = SessionIdResolver.MakeSessionId("conversation:Explain async await.");
+        var expectedSession = TestSession.MakeId("conversation:Explain async await.");
         var first = Assert.Single(harness.Upstream.RequestList);
         Assert.Equal("POST", first.Method);
         Assert.Equal("/v1/chat/completions", first.Path);
@@ -542,7 +547,7 @@ public class RouterIntegrationTests
         }
 
         Assert.True(await Eventually.TrueAsync(() => harness.Metrics.GetSnapshot().TotalRequests == 1));
-        var expectedSession = SessionIdResolver.MakeSessionId("conversation:First question");
+        var expectedSession = TestSession.MakeId("conversation:First question");
         Assert.Equal(expectedSession, harness.Upstream.RequestList[0].Headers["x-opencode-session"]);
 
         using (var second = new HttpRequestMessage(HttpMethod.Post, "/v1/responses")
@@ -577,7 +582,7 @@ public class RouterIntegrationTests
     {
         await using var harness = await Harness.StartAsync();
 
-        harness.Settings.Update(s => s.InjectSessionHeader = false);
+        harness.Plugins.SetEnabled(PluginManager.BundledPluginId, false);
         using (var request = ChatRequest("""{"model":"glm-5.3","messages":[{"role":"user","content":"no injection"}]}"""))
         using (var response = await harness.Client.SendAsync(request))
         {
@@ -601,7 +606,7 @@ public class RouterIntegrationTests
 
         Assert.Equal("ses_client_kept", harness.Upstream.RequestList[1].Headers["x-opencode-session"]);
 
-        harness.Settings.Update(s => s.InjectSessionHeader = true);
+        harness.Plugins.SetEnabled(PluginManager.BundledPluginId, true);
         using (var request = ChatRequest("""{"model":"glm-5.3","messages":[{"role":"user","content":"injection back on"}]}"""))
         using (var response = await harness.Client.SendAsync(request))
         {
@@ -610,7 +615,7 @@ public class RouterIntegrationTests
         }
 
         Assert.Equal(
-            SessionIdResolver.MakeSessionId("conversation:injection back on"),
+            TestSession.MakeId("conversation:injection back on"),
             harness.Upstream.RequestList[2].Headers["x-opencode-session"]);
     }
 
@@ -682,5 +687,120 @@ public class RouterIntegrationTests
         }
 
         Assert.Single(harness.Upstream.RequestList);
+    }
+
+    [Fact]
+    public async Task Plugin_transforms_outgoing_request_and_buffered_response_end_to_end()
+    {
+        await using var harness = await Harness.StartAsync();
+        harness.Plugins.Install(FixturePackages.TestTransform());
+        const string replacementResponse =
+            """{"id":"chatcmpl-plugin","object":"chat.completion","choices":[],"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}""";
+
+        using var request = ChatRequest("""{"model":"original-model","messages":[{"role":"user","content":"plugin test"}]}""");
+        request.Headers.TryAddWithoutValidation("x-test-set-request-header", "X-From-Plugin: yes");
+        request.Headers.TryAddWithoutValidation("x-test-request-body", """{"model":"plugin-model","messages":[{"role":"user","content":"changed"}]}""");
+        request.Headers.TryAddWithoutValidation("x-test-set-response-header", "X-Response-Plugin: yes");
+        request.Headers.TryAddWithoutValidation("x-test-response-body", replacementResponse);
+
+        using var response = await harness.Client.SendAsync(request);
+        var body = await response.Content.ReadAsStringAsync();
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(replacementResponse, body);
+        Assert.True(response.Headers.TryGetValues("x-response-plugin", out var responseHeader) && responseHeader.Single() == "yes");
+
+        var upstream = Assert.Single(harness.Upstream.RequestList);
+        Assert.Equal("yes", upstream.Headers["x-from-plugin"]);
+        Assert.Equal("Bearer client-key-123", upstream.Headers["authorization"]);
+        Assert.True(upstream.Headers.ContainsKey("x-opencode-session"));
+        Assert.False(upstream.Headers.ContainsKey("x-test-set-request-header"));
+        Assert.False(upstream.Headers.ContainsKey("x-test-request-body"));
+        Assert.False(upstream.Headers.ContainsKey("x-test-set-response-header"));
+        Assert.Equal("""{"model":"plugin-model","messages":[{"role":"user","content":"changed"}]}""", upstream.Body);
+
+        Assert.True(await Eventually.TrueAsync(() => harness.Metrics.GetSnapshot().TotalRequests == 1));
+        var record = Assert.Single(harness.Metrics.GetSnapshot().Recent);
+        Assert.Equal(RequestOutcome.Success, record.Outcome);
+        Assert.Equal(200, record.StatusCode);
+        Assert.Equal("plugin-model", record.Model);
+        Assert.True(record.BodyModified);
+        Assert.Equal(5, record.TotalTokens);
+        Assert.Equal(body.Length, record.ResponseBytes);
+        Assert.Contains(record.PluginNames, name => name.StartsWith("OpenCode Go Visual Studio Adaptor"));
+        Assert.Contains(record.PluginNames, name => name.StartsWith("Test transform", StringComparison.Ordinal));
+        Assert.Contains(record.PluginInvocations, invocation =>
+            invocation.PluginId == "test-transform" &&
+            invocation.Hook == PluginHooks.OutgoingRequest &&
+            invocation.Modified);
+        Assert.NotNull(record.SessionId);
+        Assert.True(record.SessionInjected);
+    }
+
+    [Fact]
+    public async Task Plugin_failure_fails_closed_with_500_plugin_error_and_never_calls_upstream()
+    {
+        await using var harness = await Harness.StartAsync();
+        harness.Plugins.Install(FixturePackages.TestTransform());
+
+        using var request = ChatRequest("""{"model":"glm-5.3","messages":[{"role":"user","content":"will be rejected"}]}""");
+        request.Headers.TryAddWithoutValidation("x-test-mode", "error");
+        using var response = await harness.Client.SendAsync(request);
+        var body = await response.Content.ReadAsStringAsync();
+
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        using var document = JsonDocument.Parse(body);
+        Assert.Equal("plugin_error", document.RootElement.GetProperty("error").GetProperty("type").GetString());
+        Assert.Contains("test plugin rejected", document.RootElement.GetProperty("error").GetProperty("message").GetString());
+        Assert.Empty(harness.Upstream.RequestList);
+
+        Assert.True(await Eventually.TrueAsync(() => harness.Metrics.GetSnapshot().TotalRequests == 1));
+        var record = Assert.Single(harness.Metrics.GetSnapshot().Recent);
+        Assert.Equal(RequestOutcome.UpstreamError, record.Outcome);
+        Assert.Equal(500, record.StatusCode);
+        Assert.Contains("test plugin rejected", record.Error);
+        Assert.Contains(record.PluginNames, name => name.StartsWith("Test transform"));
+        var errorEntry = Assert.Single(harness.Plugins.Logs.GetEntries("test-transform", "error"), entry =>
+            entry.Message.Contains("test plugin rejected", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(record.Id, errorEntry.RequestId);
+        Assert.Equal(PluginHooks.OutgoingRequest, errorEntry.Hook);
+    }
+
+    [Fact]
+    public async Task Streaming_plugin_transforms_chunks_and_appends_flush_bytes_before_done()
+    {
+        await using var harness = await Harness.StartAsync();
+        harness.Plugins.Install(FixturePackages.TestTransform());
+        const string streamJson = """
+        {
+          "model": "deepseek-v4.1-flash",
+          "stream": true,
+          "messages": [{"role":"user","content":"Stream through a plugin"}]
+        }
+        """;
+
+        using var request = ChatRequest(streamJson);
+        request.Headers.TryAddWithoutValidation("x-test-uppercase", "1");
+        request.Headers.TryAddWithoutValidation("x-test-flush", ":END");
+        using var response = await harness.Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+        var body = await response.Content.ReadAsStringAsync();
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("text/event-stream", response.Content.Headers.ContentType?.MediaType);
+        Assert.Contains("\"CONTENT\":\"HEL\"", body);
+        Assert.Contains("\"CONTENT\":\"LO\"", body);
+        Assert.Contains("[DONE]", body);
+        Assert.EndsWith(":END", body);
+
+        Assert.True(await Eventually.TrueAsync(() => harness.Metrics.GetSnapshot().TotalRequests == 1));
+        var record = Assert.Single(harness.Metrics.GetSnapshot().Recent);
+        Assert.Equal(RequestOutcome.Success, record.Outcome);
+        Assert.True(record.Streamed);
+        Assert.Equal(Encoding.UTF8.GetByteCount(body), record.ResponseBytes);
+        Assert.Contains(record.PluginInvocations, invocation =>
+            invocation.PluginId == "test-transform" &&
+            invocation.Hook == PluginHooks.IncomingResponseChunk &&
+            invocation.Count >= 2 &&
+            invocation.Modified);
     }
 }

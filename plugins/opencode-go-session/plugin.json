@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "id": "opencode-go-session",
+  "name": "OpenCode Go Visual Studio Adaptor",
+  "version": "0.1.0",
+  "description": "Adds OpenCode Go's required x-opencode-session header using stable per-conversation ids, explicit body keys or Responses API affinity, and preserves a session supplied by the client.",
+  "apiVersion": "0.1.0",
+  "component": "opencode-go-session.wasm",
+  "publisher": "AiProvider Router",
+  "homepage": "https://github.com/gitdonohue/AiProviderRouter",
+  "hooks": [
+    "outgoing-request",
+    "incoming-response",
+    "incoming-response-chunk"
+  ],
+  "permissions": [
+    "request.headers.read",
+    "request.headers.write",
+    "request.body.read",
+    "response.headers.read",
+    "response.body.read"
+  ],
+  "defaultProviderIds": [
+    "opencode-go"
+  ]
+}

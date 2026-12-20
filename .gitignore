@@ -3,6 +3,8 @@ bin/
 obj/
 publish/
 artifacts/
+plugins/*/target/
+tests/fixtures/plugins/*/target/
 
 # Visual Studio / Rider / VS Code
 .vs/

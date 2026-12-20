@@ -1,7 +1,15 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace AiProviderRouter.Tests;
+
+public static class TestSession
+{
+    public static string MakeId(string material) =>
+        "ses_" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(material)).AsSpan(0, 16)).ToLowerInvariant();
+}
 
 public sealed class TempDirectory : IDisposable
 {

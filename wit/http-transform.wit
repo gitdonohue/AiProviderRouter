@@ -1,0 +1,114 @@
+package aiproviderrouter:plugins@0.1.0;
+
+/// The shared request/response transformation contract for AiProvider Router plugins.
+///
+/// A plugin is a WebAssembly component that exports `transform`. The host invokes it with
+/// request or response messages. A returned `change` replaces only the fields that are present;
+/// `none` means the message is forwarded untouched. Plugins cannot change destinations,
+/// methods, paths, protected hop-by-hop headers or credentials stored by the router.
+interface types {
+  enum level {
+    debug,
+    info,
+    warn,
+    error,
+  }
+
+  enum hook {
+    /// Transform the outgoing upstream request.
+    outgoing-request,
+    /// Observe or transform the response status and headers. Buffered responses include the body.
+    incoming-response,
+    /// Transform one response body chunk. Used for streaming (SSE) responses.
+    incoming-response-chunk,
+    /// End of the response. No further changes to status or headers are possible.
+    incoming-response-end,
+  }
+
+  enum body-encoding {
+    utf-8,
+    base64,
+  }
+
+  /// An HTTP body in a component-friendly representation. Text JSON and SSE are sent as UTF-8;
+  /// binary data is base64 encoded.
+  record body {
+    encoding: body-encoding,
+    data: string,
+  }
+
+  record header {
+    name: string,
+    value: string,
+  }
+
+  record request-context {
+    /// Stable identifier for this routed request. The same id is used for every hook.
+    request-id: string,
+    provider-id: string,
+    method: string,
+    /// API path below `/v1` (for example `chat/completions`).
+    path: string,
+    hook: hook,
+  }
+
+  /// A mutable view of the HTTP message for one hook. The host applies permission filtering
+  /// before passing this value to the plugin.
+  record http-message {
+    /// Present for responses. Plugin changes must be in the 200-599 range.
+    status: option<u16>,
+    headers: list<header>,
+    body: option<body>,
+  }
+
+  /// Only the present fields replace the host's current message.
+  record http-message-change {
+    status: option<u16>,
+    headers: option<list<header>>,
+    body: option<body>,
+  }
+
+  /// Optional host-recognized annotations. They do not replace actual header/body changes.
+  record annotations {
+    session-id: option<string>,
+    /// One of: preserved, derived-conversation, derived-key,
+    /// derived-previous-response, generated.
+    session-source: option<string>,
+    session-injected: option<bool>,
+    body-modified: option<bool>,
+  }
+
+  record outcome {
+    /// Absent means the message is unchanged.
+    change: option<http-message-change>,
+    annotations: annotations,
+  }
+}
+
+/// Imports provided by the router host.
+interface host {
+  use types.{level};
+
+  /// Write an entry to the plugin log. The host rate-limits and truncates messages.
+  log: func(level: level, message: string);
+
+  /// Obtain a cryptographically secure random 64-bit value for generating session ids.
+  random-u64: func() -> u64;
+}
+
+interface transform {
+  use types.{request-context, http-message, outcome};
+
+  /// Handle one hook invocation. Returning `err` fails the request locally (fail-closed).
+  transform: func(context: request-context, message: http-message) -> result<outcome, string>;
+
+  /// Flush any bytes buffered by the plugin at the end of a response. Called once per request
+  /// that ran through a response hook, including buffered responses. Returning body bytes appends
+  /// them to the response body.
+  flush: func(context: request-context) -> result<outcome, string>;
+}
+
+world plugin {
+  import host;
+  export transform;
+}

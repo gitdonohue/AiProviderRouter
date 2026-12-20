@@ -6,6 +6,7 @@ using System.Text.Json;
 using AiProviderRouter.Core.Configuration;
 using AiProviderRouter.Core.Metrics;
 using AiProviderRouter.Core.Models;
+using AiProviderRouter.Core.Plugins;
 using AiProviderRouter.Core.Sessions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Primitives;
@@ -13,10 +14,9 @@ using Microsoft.Extensions.Primitives;
 namespace AiProviderRouter.Core.Proxy;
 
 /// <summary>
-/// The heart of the router: resolves which provider an incoming path targets, reads the JSON body
-/// once, injects x-opencode-session and the configured User-Agent, forwards the request, streams
-/// the response back untouched while watching SSE events for usage, and records observability data.
-/// Prompt and completion content is never persisted.
+/// The heart of the router: resolves which provider an incoming path targets, runs the pinned
+/// WIT/WASM plugin pipeline on the outgoing request and incoming response (including streaming SSE
+/// chunks), forwards the result, records usage/observability, and never persists prompt content.
 /// </summary>
 public sealed class RouterRequestHandler
 {
@@ -37,19 +37,25 @@ public sealed class RouterRequestHandler
         "TE", "Trailer", "Transfer-Encoding", "Upgrade",
     };
 
+    private static readonly HashSet<string> ProtectedResponseHeaders = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Content-Length", "Connection", "Keep-Alive", "Proxy-Authenticate", "Proxy-Authorization",
+        "TE", "Trailer", "Transfer-Encoding", "Upgrade",
+    };
+
     private static readonly string[] KnownApiRoots = { "chat", "responses", "models", "embeddings", "messages" };
 
     private readonly SettingsStore _settings;
     private readonly MetricsStore _metrics;
     private readonly HttpClient _http;
-    private readonly SessionAffinityStore _affinity;
+    private readonly PluginManager _plugins;
 
-    public RouterRequestHandler(SettingsStore settings, MetricsStore metrics, HttpClient http, SessionAffinityStore affinity)
+    public RouterRequestHandler(SettingsStore settings, MetricsStore metrics, HttpClient http, PluginManager plugins)
     {
         _settings = settings;
         _metrics = metrics;
         _http = http;
-        _affinity = affinity;
+        _plugins = plugins;
     }
 
     public async Task HandleAsync(HttpContext context)
@@ -88,25 +94,11 @@ public sealed class RouterRequestHandler
         }
 
         var method = request.Method.ToUpperInvariant();
-        using var bodyDocument = TryParseJson(bodyBytes);
-        var model = ExtractModel(bodyDocument);
+        using var initialBodyDocument = TryParseJson(bodyBytes);
+        var initialModel = ExtractModel(initialBodyDocument);
         var clientUserAgent = request.Headers.UserAgent.ToString();
-        var originalSessionHeader = GetFirstHeaderValue(request.Headers, "x-opencode-session");
+        var bodyAfterUsageOption = StreamUsageInjector.ApplyIfNeeded(bodyBytes, tail, settings.InjectStreamUsageOption, out var usageOptionAdded);
 
-        var session = SessionIdResolver.Resolve(method, tail, request.Headers, bodyDocument, _affinity);
-        var outgoingBody = StreamUsageInjector.ApplyIfNeeded(bodyBytes, tail, settings.InjectStreamUsageOption, out var bodyModified);
-
-        string? effectiveSessionHeader;
-        if (!session.IsExempt && session.HasSession)
-        {
-            effectiveSessionHeader = settings.InjectSessionHeader ? session.SessionId : originalSessionHeader;
-        }
-        else
-        {
-            effectiveSessionHeader = originalSessionHeader;
-        }
-
-        var sessionApplied = session.HasSession && (settings.InjectSessionHeader || session.Source == SessionSource.Preserved);
         var record = new RequestRecord
         {
             TimestampUtc = DateTimeOffset.UtcNow,
@@ -115,18 +107,18 @@ public sealed class RouterRequestHandler
             UpstreamUrl = targetUri.ToString(),
             ProviderId = provider.Id,
             ProviderName = provider.Name,
-            Model = model,
+            Model = initialModel,
             RequestBytes = bodyBytes.Length,
-            Streamed = IsStreamRequested(bodyDocument),
-            SessionId = sessionApplied ? session.SessionId ?? string.Empty : string.Empty,
-            SessionSource = sessionApplied ? session.Source : SessionSource.None,
-            SessionInjected = settings.InjectSessionHeader && !session.IsExempt && session.WasInjected,
-            BodyModified = bodyModified,
+            Streamed = IsStreamRequested(initialBodyDocument),
+            BodyModified = usageOptionAdded,
             ClientUserAgent = Truncate(clientUserAgent, 300),
         };
 
         var stopwatch = Stopwatch.StartNew();
         _metrics.BeginRequest();
+        PluginPipeline? pipeline = null;
+        RequestContext? pluginContext = null;
+        var responsePipelineFlushed = false;
 
         try
         {
@@ -154,17 +146,62 @@ public sealed class RouterRequestHandler
                     return;
                 }
 
+                // Applied after plugins run so router-stored credentials are never exposed to them.
                 overrideBearer = "Bearer " + apiKey.Trim();
             }
 
+            pipeline = _plugins.AcquirePipeline(provider.Id);
+            record.PluginNames = pipeline.PluginNames.ToList();
+            pluginContext = new RequestContext
+            {
+                RequestId = record.Id,
+                ProviderId = provider.Id,
+                Method = method,
+                Path = tail,
+                Hook = PluginHooks.OutgoingRequest,
+            };
+
+            var initialHeaders = BuildInitialUpstreamHeaders(request, provider, settings, clientUserAgent);
+            var outgoingMessage = new PluginHttpMessage
+            {
+                Status = null,
+                Headers = initialHeaders,
+                Body = bodyAfterUsageOption.Length > 0 ? bodyAfterUsageOption.ToArray() : null,
+            };
+
+            await pipeline.ApplyOutgoingRequestAsync(outgoingMessage, pluginContext, context.RequestAborted);
+
+            var outgoingBody = outgoingMessage.Body ?? Array.Empty<byte>();
+            var attachContent = outgoingMessage.Body is not null;
+            var pluginChangedBody = !outgoingBody.AsSpan().SequenceEqual(bodyAfterUsageOption);
+            record.BodyModified = usageOptionAdded || pluginChangedBody || pipeline.Annotations.BodyModified == true;
+            ApplyRequestAnnotations(record, pipeline.Annotations);
+
+            if (pluginChangedBody)
+            {
+                using var finalDocument = TryParseJson(outgoingBody);
+                var finalModel = ExtractModel(finalDocument);
+                if (!string.IsNullOrEmpty(finalModel))
+                {
+                    record.Model = finalModel;
+                }
+
+                record.Streamed = IsStreamRequested(finalDocument);
+            }
+
+            if (overrideBearer is not null)
+            {
+                outgoingMessage.Headers.RemoveAll(h =>
+                    h.Name.Equals("Authorization", StringComparison.OrdinalIgnoreCase) ||
+                    h.Name.Equals("x-api-key", StringComparison.OrdinalIgnoreCase));
+            }
+
             using var upstreamRequest = BuildUpstreamRequest(
-                context,
-                provider,
+                method,
                 targetUri,
+                outgoingMessage.Headers,
                 outgoingBody,
-                settings,
-                effectiveSessionHeader,
-                clientUserAgent,
+                attachContent,
                 overrideBearer);
 
             using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
@@ -182,24 +219,48 @@ public sealed class RouterRequestHandler
 
             using (response)
             {
-                var statusCode = (int)response.StatusCode;
-                record.StatusCode = statusCode;
-                record.Outcome = response.IsSuccessStatusCode ? RequestOutcome.Success : RequestOutcome.HttpError;
-                if (!response.IsSuccessStatusCode)
+                var upstreamStatus = (int)response.StatusCode;
+                var responseHeaders = CollectResponseHeaders(response, includeContentLength: false);
+                var responseMessage = new PluginHttpMessage
                 {
-                    record.Error = $"Upstream returned HTTP {statusCode} ({response.ReasonPhrase}).";
-                }
-
-                context.Response.StatusCode = statusCode;
-                CopyResponseHeaders(response, context.Response);
+                    Status = upstreamStatus,
+                    Headers = responseHeaders,
+                    Body = null,
+                };
 
                 if (IsSse(response))
                 {
-                    await RelaySseAsync(context, response, record, stopwatch, linkedCts.Token);
+                    await pipeline.ApplyIncomingResponseAsync(responseMessage, pluginContext, streaming: true, linkedCts.Token);
+                    var finalStatus = responseMessage.Status ?? upstreamStatus;
+                    SetFinalResponseStatus(record, finalStatus);
+                    ApplyResponseHeaders(context, responseMessage, contentLength: null);
+                    await RelaySseAsync(context, response, record, responseMessage, pluginContext, pipeline, stopwatch, linkedCts.Token);
+                    responsePipelineFlushed = true;
                 }
                 else
                 {
-                    await RelayBufferedAsync(context, response, record, stopwatch, linkedCts.Token);
+                    var upstreamBytes = await response.Content.ReadAsByteArrayAsync(linkedCts.Token);
+                    responseMessage.Body = upstreamBytes;
+                    await pipeline.ApplyIncomingResponseAsync(responseMessage, pluginContext, streaming: false, linkedCts.Token);
+                    var flushed = await pipeline.FlushIncomingResponseAsync(pluginContext, linkedCts.Token);
+                    responsePipelineFlushed = true;
+                    var finalBytes = Combine(responseMessage.Body, flushed);
+                    var finalStatus = responseMessage.Status ?? upstreamStatus;
+                    SetFinalResponseStatus(record, finalStatus);
+
+                    record.Streamed = false;
+                    record.ResponseBytes = finalBytes.Length;
+                    record.FirstTokenMs = stopwatch.Elapsed.TotalMilliseconds;
+                    UsageParser.ApplyJson(finalBytes, record);
+
+                    var suppressBody = record.Method == "HEAD" ||
+                                       finalStatus == (int)HttpStatusCode.NoContent ||
+                                       finalStatus == (int)HttpStatusCode.NotModified;
+                    ApplyResponseHeaders(context, responseMessage, contentLength: suppressBody ? null : finalBytes.Length);
+                    if (!suppressBody && finalBytes.Length > 0)
+                    {
+                        await context.Response.Body.WriteAsync(finalBytes, context.RequestAborted);
+                    }
                 }
             }
         }
@@ -208,6 +269,20 @@ public sealed class RouterRequestHandler
             record.Outcome = RequestOutcome.Canceled;
             record.StatusCode = 499;
             record.Error = "Client disconnected before the response completed.";
+        }
+        catch (PluginExecutionException ex)
+        {
+            record.Outcome = RequestOutcome.UpstreamError;
+            record.Error = ex.Message;
+            if (context.Response.HasStarted)
+            {
+                record.StatusCode = 502;
+                try { context.Abort(); } catch { /* ignore */ }
+            }
+            else
+            {
+                await FailLocallyAsync(context, record, 500, ex.Message, "plugin_error");
+            }
         }
         catch (Exception) when (context.RequestAborted.IsCancellationRequested)
         {
@@ -238,6 +313,36 @@ public sealed class RouterRequestHandler
         }
         finally
         {
+            if (pipeline is not null)
+            {
+                if (!responsePipelineFlushed && pluginContext is not null)
+                {
+                    // The upstream call or an earlier plugin failed before a response completed.
+                    // Run the end hook as cleanup so plugins can discard per-request state; output
+                    // is intentionally discarded and cleanup failures cannot replace the real error.
+                    try
+                    {
+                        await pipeline.FlushIncomingResponseAsync(pluginContext, CancellationToken.None);
+                    }
+                    catch
+                    {
+                        // Best effort cleanup only.
+                    }
+                }
+
+                try
+                {
+                    record.PluginNames = pipeline.PluginNames.ToList();
+                    record.PluginInvocations = pipeline.GetTrace().ToList();
+                }
+                catch
+                {
+                    // Metrics must still be recorded.
+                }
+
+                pipeline.Dispose();
+            }
+
             record.DurationMs = stopwatch.Elapsed.TotalMilliseconds;
             if (record.TotalTokens == 0 && (record.PromptTokens > 0 || record.CompletionTokens > 0))
             {
@@ -248,35 +353,101 @@ public sealed class RouterRequestHandler
         }
     }
 
+    private static void ApplyRequestAnnotations(RequestRecord record, PluginAnnotations annotations)
+    {
+        if (annotations.SessionId is not null)
+        {
+            record.SessionId = Truncate(annotations.SessionId.Trim(), 512);
+        }
+
+        if (annotations.SessionSource is not null)
+        {
+            record.SessionSource = ParseSessionSource(annotations.SessionSource);
+        }
+        else if (!string.IsNullOrEmpty(record.SessionId))
+        {
+            record.SessionSource = SessionSource.None;
+        }
+
+        if (annotations.SessionInjected is { } injected)
+        {
+            record.SessionInjected = injected && !string.IsNullOrEmpty(record.SessionId);
+        }
+    }
+
+    private static SessionSource ParseSessionSource(string? source) => (source ?? string.Empty).Trim().ToLowerInvariant() switch
+    {
+        "preserved" => SessionSource.Preserved,
+        "derived-conversation" => SessionSource.DerivedFromConversation,
+        "derived-key" => SessionSource.DerivedFromKey,
+        "derived-previous-response" => SessionSource.DerivedFromPreviousResponse,
+        "generated" => SessionSource.Generated,
+        _ => SessionSource.None,
+    };
+
+    private static void SetFinalResponseStatus(RequestRecord record, int statusCode)
+    {
+        record.StatusCode = statusCode;
+        var success = statusCode is >= 200 and < 300;
+        record.Outcome = success ? RequestOutcome.Success : RequestOutcome.HttpError;
+        record.Error = success ? string.Empty : $"Upstream returned HTTP {statusCode}.";
+    }
+
     private async Task RelaySseAsync(
         HttpContext context,
         HttpResponseMessage response,
         RequestRecord record,
+        PluginHttpMessage responseMessage,
+        RequestContext pluginContext,
+        PluginPipeline pipeline,
         Stopwatch stopwatch,
         CancellationToken cancellationToken)
     {
         record.Streamed = true;
         var accumulator = new UsageAccumulator();
         var sse = new SseEventAccumulator();
+        context.Response.ContentLength = null;
 
         await using var upstreamStream = await response.Content.ReadAsStreamAsync(cancellationToken);
         var buffer = ArrayPool<byte>.Shared.Rent(16 * 1024);
-        var firstChunk = true;
+        var firstOutput = true;
         try
         {
             int read;
             while ((read = await upstreamStream.ReadAsync(buffer.AsMemory(0, buffer.Length), cancellationToken)) > 0)
             {
-                if (firstChunk)
+                var chunk = buffer.AsSpan(0, read).ToArray();
+                var output = pipeline.HasResponseChunkHooks
+                    ? await pipeline.ApplyIncomingChunkAsync(chunk, pluginContext, cancellationToken)
+                    : chunk;
+
+                if (output.Length > 0)
+                {
+                    if (firstOutput)
+                    {
+                        record.FirstTokenMs = stopwatch.Elapsed.TotalMilliseconds;
+                        firstOutput = false;
+                    }
+
+                    record.ResponseBytes += output.Length;
+                    sse.Feed(output, accumulator.Consume);
+                    await context.Response.Body.WriteAsync(output, context.RequestAborted);
+                    await context.Response.Body.FlushAsync(context.RequestAborted);
+                }
+            }
+
+            var flushed = await pipeline.FlushIncomingResponseAsync(pluginContext, cancellationToken);
+            if (flushed.Length > 0)
+            {
+                if (firstOutput)
                 {
                     record.FirstTokenMs = stopwatch.Elapsed.TotalMilliseconds;
-                    firstChunk = false;
+                    firstOutput = false;
                 }
 
-                record.ResponseBytes += read;
-                sse.Feed(buffer.AsSpan(0, read), accumulator.Consume);
-
-                await context.Response.Body.WriteAsync(buffer.AsMemory(0, read), context.RequestAborted);
+                record.ResponseBytes += flushed.Length;
+                sse.Feed(flushed, accumulator.Consume);
+                await context.Response.Body.WriteAsync(flushed, context.RequestAborted);
                 await context.Response.Body.FlushAsync(context.RequestAborted);
             }
 
@@ -288,98 +459,38 @@ public sealed class RouterRequestHandler
         }
 
         accumulator.ApplyTo(record);
-        RememberResponseAffinity(accumulator.ResponseId, record.SessionId);
     }
 
-    private async Task RelayBufferedAsync(
-        HttpContext context,
-        HttpResponseMessage response,
-        RequestRecord record,
-        Stopwatch stopwatch,
-        CancellationToken cancellationToken)
-    {
-        record.Streamed = false;
-        var responseBytes = await response.Content.ReadAsByteArrayAsync(cancellationToken);
-        record.ResponseBytes = responseBytes.Length;
-        record.FirstTokenMs = stopwatch.Elapsed.TotalMilliseconds;
-
-        var responseId = UsageParser.ApplyJson(responseBytes, record);
-        RememberResponseAffinity(responseId, record.SessionId);
-
-        if (context.Response.HasStarted)
-        {
-            return;
-        }
-
-        var suppressBody = record.Method == "HEAD" ||
-                           response.StatusCode == HttpStatusCode.NoContent ||
-                           response.StatusCode == HttpStatusCode.NotModified;
-        if (!suppressBody)
-        {
-            context.Response.ContentLength = responseBytes.Length;
-            if (responseBytes.Length > 0)
-            {
-                await context.Response.Body.WriteAsync(responseBytes, context.RequestAborted);
-            }
-        }
-    }
-
-    private void RememberResponseAffinity(string? responseId, string sessionId)
-    {
-        if (!string.IsNullOrEmpty(responseId) && !string.IsNullOrEmpty(sessionId) && responseId.StartsWith("resp_", StringComparison.Ordinal))
-        {
-            _affinity.Set(responseId, sessionId);
-        }
-    }
-
-    private static HttpRequestMessage BuildUpstreamRequest(
-        HttpContext context,
+    private static List<PluginHeader> BuildInitialUpstreamHeaders(
+        HttpRequest incoming,
         ProviderProfile provider,
-        Uri targetUri,
-        byte[] outgoingBody,
         RouterSettings settings,
-        string? effectiveSessionHeader,
-        string clientUserAgent,
-        string? overrideBearer)
+        string clientUserAgent)
     {
-        var incoming = context.Request;
-        var upstreamRequest = new HttpRequestMessage(new HttpMethod(incoming.Method), targetUri);
-        HttpContent? content = null;
-        if (outgoingBody.Length > 0)
-        {
-            content = new ByteArrayContent(outgoingBody);
-            upstreamRequest.Content = content;
-        }
-
-        var overrideKey = provider.UseStoredApiKey;
+        var headers = new List<PluginHeader>();
 
         foreach (var header in incoming.Headers)
         {
             var name = header.Key;
             if (RequestHopByHop.Contains(name) ||
-                name.Equals("User-Agent", StringComparison.OrdinalIgnoreCase) ||
-                name.Equals("x-opencode-session", StringComparison.OrdinalIgnoreCase))
+                name.Equals("User-Agent", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
 
-            if (overrideKey &&
+            if (provider.UseStoredApiKey &&
                 (name.Equals("Authorization", StringComparison.OrdinalIgnoreCase) ||
                  name.Equals("x-api-key", StringComparison.OrdinalIgnoreCase)))
             {
                 continue;
             }
 
-            var values = header.Value.ToArray();
-            if (RequestContentHeaders.Contains(name))
+            foreach (var value in header.Value)
             {
-                content?.Headers.TryAddWithoutValidation(name, values);
-                continue;
-            }
-
-            if (!upstreamRequest.Headers.TryAddWithoutValidation(name, values))
-            {
-                content?.Headers.TryAddWithoutValidation(name, values);
+                if (value is not null)
+                {
+                    headers.Add(new PluginHeader(name, value));
+                }
             }
         }
 
@@ -388,12 +499,54 @@ public sealed class RouterRequestHandler
             : !string.IsNullOrWhiteSpace(clientUserAgent) ? clientUserAgent : settings.UserAgent;
         if (!string.IsNullOrWhiteSpace(userAgent))
         {
-            upstreamRequest.Headers.TryAddWithoutValidation("User-Agent", userAgent);
+            headers.Add(new PluginHeader("User-Agent", userAgent));
         }
 
-        if (!string.IsNullOrEmpty(effectiveSessionHeader))
+        return headers;
+    }
+
+    private static HttpRequestMessage BuildUpstreamRequest(
+        string method,
+        Uri targetUri,
+        List<PluginHeader> headers,
+        byte[] outgoingBody,
+        bool attachContent,
+        string? overrideBearer)
+    {
+        var upstreamRequest = new HttpRequestMessage(new HttpMethod(method), targetUri);
+        HttpContent? content = null;
+        if (attachContent || outgoingBody.Length > 0)
         {
-            upstreamRequest.Headers.TryAddWithoutValidation("x-opencode-session", effectiveSessionHeader);
+            content = new ByteArrayContent(outgoingBody);
+            upstreamRequest.Content = content;
+        }
+
+        foreach (var header in headers)
+        {
+            var name = header.Name;
+            if (RequestHopByHop.Contains(name) ||
+                name.Equals("Content-Length", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (overrideBearer is not null &&
+                (name.Equals("Authorization", StringComparison.OrdinalIgnoreCase) ||
+                 name.Equals("x-api-key", StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+
+            if (RequestContentHeaders.Contains(name))
+            {
+                content?.Headers.TryAddWithoutValidation(name, header.Value);
+                continue;
+            }
+
+            if (!upstreamRequest.Headers.TryAddWithoutValidation(name, header.Value))
+            {
+                content?.Headers.TryAddWithoutValidation(name, header.Value);
+            }
         }
 
         if (overrideBearer is not null)
@@ -402,6 +555,79 @@ public sealed class RouterRequestHandler
         }
 
         return upstreamRequest;
+    }
+
+    private static List<PluginHeader> CollectResponseHeaders(HttpResponseMessage response, bool includeContentLength)
+    {
+        var headers = new List<PluginHeader>();
+        foreach (var header in response.Headers)
+        {
+            if (ResponseHopByHop.Contains(header.Key) && !(includeContentLength && header.Key.Equals("Content-Length", StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+
+            foreach (var value in header.Value)
+            {
+                headers.Add(new PluginHeader(header.Key, value));
+            }
+        }
+
+        foreach (var header in response.Content.Headers)
+        {
+            if (ResponseHopByHop.Contains(header.Key) && !(includeContentLength && header.Key.Equals("Content-Length", StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+
+            foreach (var value in header.Value)
+            {
+                headers.Add(new PluginHeader(header.Key, value));
+            }
+        }
+
+        return headers;
+    }
+
+    private static void ApplyResponseHeaders(HttpContext context, PluginHttpMessage message, long? contentLength)
+    {
+        context.Response.StatusCode = message.Status ?? 200;
+        context.Response.Headers.Remove("Content-Length");
+
+        foreach (var header in message.Headers)
+        {
+            if (ProtectedResponseHeaders.Contains(header.Name) ||
+                ResponseHopByHop.Contains(header.Name) ||
+                header.Name.Equals("Content-Length", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            context.Response.Headers.Append(header.Name, header.Value);
+        }
+
+        if (contentLength is { } length)
+        {
+            context.Response.ContentLength = length;
+        }
+    }
+
+    private static byte[] Combine(byte[]? primary, byte[] append)
+    {
+        if (append.Length == 0)
+        {
+            return primary ?? Array.Empty<byte>();
+        }
+
+        if (primary is null || primary.Length == 0)
+        {
+            return append;
+        }
+
+        var result = new byte[primary.Length + append.Length];
+        Buffer.BlockCopy(primary, 0, result, 0, primary.Length);
+        Buffer.BlockCopy(append, 0, result, primary.Length, append.Length);
+        return result;
     }
 
     private static bool TryResolveRoute(
@@ -498,29 +724,6 @@ public sealed class RouterRequestHandler
         return true;
     }
 
-    private static void CopyResponseHeaders(HttpResponseMessage response, HttpResponse target)
-    {
-        foreach (var header in response.Headers)
-        {
-            if (ResponseHopByHop.Contains(header.Key))
-            {
-                continue;
-            }
-
-            target.Headers[header.Key] = new StringValues(header.Value.ToArray());
-        }
-
-        foreach (var header in response.Content.Headers)
-        {
-            if (ResponseHopByHop.Contains(header.Key))
-            {
-                continue;
-            }
-
-            target.Headers[header.Key] = new StringValues(header.Value.ToArray());
-        }
-    }
-
     private static bool IsSse(HttpResponseMessage response)
     {
         return string.Equals(response.Content.Headers.ContentType?.MediaType, "text/event-stream", StringComparison.OrdinalIgnoreCase);
@@ -581,24 +784,6 @@ public sealed class RouterRequestHandler
         return Truncate((model.GetString() ?? string.Empty).Trim(), 128);
     }
 
-    private static string? GetFirstHeaderValue(IHeaderDictionary headers, string name)
-    {
-        if (!headers.TryGetValue(name, out var values))
-        {
-            return null;
-        }
-
-        foreach (var value in values)
-        {
-            if (!string.IsNullOrWhiteSpace(value))
-            {
-                return Truncate(value.Trim(), 512);
-            }
-        }
-
-        return null;
-    }
-
     private static string Truncate(string value, int maxLength) =>
         value.Length <= maxLength ? value : value[..maxLength];
 
@@ -648,5 +833,4 @@ public sealed class RouterRequestHandler
         });
         await context.Response.WriteAsync(payload, context.RequestAborted);
     }
-
 }

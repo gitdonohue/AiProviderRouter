@@ -61,6 +61,11 @@
                         <FontIcon Glyph="&#xE774;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
+                <NavigationViewItem x:Name="PluginsItem" Content="Plugins" Tag="plugins">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE90F;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
                 <NavigationViewItem x:Name="ActivityItem" Content="Activity" Tag="activity">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE81C;" />

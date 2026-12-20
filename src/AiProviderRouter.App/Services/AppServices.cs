@@ -1,5 +1,6 @@
 using AiProviderRouter.Core.Configuration;
 using AiProviderRouter.Core.Metrics;
+using AiProviderRouter.Core.Plugins;
 using AiProviderRouter.Core.Proxy;
 
 namespace AiProviderRouter.App.Services;
@@ -15,12 +16,14 @@ public sealed class AppServices : IAsyncDisposable
         RouterPaths.EnsureDirectory(DataDirectory);
         Settings = new SettingsStore(DataDirectory);
         Metrics = new MetricsStore(DataDirectory);
-        Router = new RouterEngine(Settings, Metrics);
+        Plugins = new PluginManager(Settings);
+        Router = new RouterEngine(Settings, Metrics, Plugins);
     }
 
     public string DataDirectory { get; }
     public SettingsStore Settings { get; }
     public MetricsStore Metrics { get; }
+    public PluginManager Plugins { get; }
     public RouterEngine Router { get; }
     public TrayIcon? Tray { get; private set; }
 
@@ -73,7 +76,14 @@ public sealed class AppServices : IAsyncDisposable
         }
         finally
         {
-            await Metrics.DisposeAsync();
+            try
+            {
+                await Metrics.DisposeAsync();
+            }
+            finally
+            {
+                Plugins.Dispose();
+            }
         }
     }
 }

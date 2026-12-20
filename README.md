@@ -2,9 +2,9 @@
 
 A WinUI 3 tray application that puts a local, OpenAI-compatible endpoint in front of OpenCode Go (and any other OpenAI-compatible provider) so that clients which don't send OpenCode's required session header — most importantly **Visual Studio 2026 Copilot's Custom Endpoint** — just work.
 
-```
+```text
 Visual Studio 2026 Copilot ──► http://127.0.0.1:8787/v1 ──► AiProvider Router ──► https://opencode.ai/inference/go/openai/v1
-   (Custom Endpoint, OpenAI-compatible)      injects x-opencode-session + User-Agent        (request/response bodies pass through)
+   (Custom Endpoint, OpenAI-compatible)      WIT/WASM plugin pipeline + usage capture       (requests/responses transformed by plugins)
 ```
 
 OpenCode Go answers requests without `x-opencode-session` with:
@@ -13,25 +13,27 @@ OpenCode Go answers requests without `x-opencode-session` with:
 {"type":"error","error":{"type":"MissingSessionID","message":"Request is missing x-opencode-session and cannot be routed efficiently. ..."}}
 ```
 
-AiProvider Router injects a **stable per-conversation** `x-opencode-session` (and a real agent-style `User-Agent`), then streams responses back untouched. It also records metrics for every call it ushers through.
+AiProvider Router ships a sandboxed **WIT/WebAssembly plugin** (`opencode-go-session`) that injects a **stable per-conversation** `x-opencode-session`. The router also handles the real agent-style `User-Agent`, runs all enabled plugins on outgoing requests and incoming responses, then streams results back. The router records metrics for every call it ushers through. Plugins are managed locally from the **Plugins** page and can transform both outgoing provider requests and incoming responses/chunks.
 
 ![Dashboard](docs/screenshots/dashboard.png)
 
 ## Features
 
 - **Local endpoint** — Kestrel on `127.0.0.1:8787` (loopback only, configurable port). OpenAI-compatible paths under `/v1/...`: Chat Completions, Responses, Models, Embeddings and any future `/v1/*` route are passed through.
-- **Fixes `400 MissingSessionID`** — derives `ses_<32 hex>` from the first user message, so it stays stable across turns even when system prompts change; also understands `prompt_cache_key`, `session_id` / `conversation_id` / `thread_id`, `metadata.*`, and Responses API `previous_response_id` chains. An existing `x-opencode-session` from the client is always preserved.
+- **Fixes `400 MissingSessionID` via a real plugin** — the bundled `opencode-go-session` WebAssembly component derives `ses_<32 hex>` from the first user message, so it stays stable across turns even when system prompts change; also understands `prompt_cache_key`, `session_id` / `conversation_id` / `thread_id`, `metadata.*`, and Responses API `previous_response_id` chains. An existing `x-opencode-session` from the client is always preserved. The old built-in Core resolver has been removed; disabling or uninstalling the plugin disables session injection.
+- **WIT/WASM plugin system** — plugins are WebAssembly components implementing [`wit/http-transform.wit`](wit/http-transform.wit), compiled and run in Wasmtime with fuel, wall-clock, memory, header and payload limits. They can transform outgoing request headers/bodies and incoming response headers/bodies/chunks. Local install/update/rollback/uninstall, enable/disable, provider filters and execution order are managed on the **Plugins** page. See [docs/plugins.md](docs/plugins.md). Distribution through OCI registries is a planned follow-up; this version is local-only.
 - **Honest `User-Agent`** — replaces generic SDK user agents with a configurable value (`AiProviderRouter/1.0 (Visual Studio Copilot)` by default), as OpenCode Go asks clients to identify themselves.
 - **Multiple providers, one endpoint** - manage provider profiles with presets for OpenCode Go, OpenCode pay-as-you-go, OpenAI, OpenRouter, Ollama and custom URLs. OpenCode Go starts as the default profile on first run but is not special: it can be edited or deleted like any other provider. Switch the active route with one click; every provider also gets a dedicated prefix `/p/{provider-id}/v1/...`.
 - **API key flexibility** - forward the key each client sends (default; Visual Studio already holds your OpenCode key) or store a per-provider key encrypted with Windows DPAPI that replaces the client's `Authorization` header.
 - **Tray icon** — closing the window hides it to the notification area; the router keeps serving. Tray menu: Open, Start/Stop router, Copy endpoint URL, Open data folder, Exit. Double-click reopens; launching the `.exe` again brings the running instance to the front.
-- **Observability** — live dashboard (requests, success rate, average latency and first-token latency, prompt/completion/cached tokens, sessions routed, 30-minute request-volume chart, top models, recent requests) and an Activity log with filters, request details and CSV export.
-- **Streaming aware** — SSE bytes are relayed and flushed chunk-by-chunk while the router watches events for usage. Optionally adds `stream_options.include_usage=true` to streaming Chat Completions requests (on by default) so token counts are reported.
+- **Observability** — live dashboard (requests, success rate, average latency and first-token latency, prompt/completion/cached tokens, sessions routed, 30-minute request-volume chart, top models, recent requests), an Activity log with filters, plugin invocation details and CSV export, and a **Developer mode** in Settings that reveals filterable/live plugin logs.
+- **Streaming aware** — SSE bytes are relayed and flushed chunk-by-chunk while plugins can transform chunks and the router watches events for usage. Optionally adds `stream_options.include_usage=true` to streaming Chat Completions requests (on by default) so token counts are reported.
 
 ## Requirements
 
 - Windows 10 1809+ / Windows 11 (developed and tested on Windows 11, build 26300)
-- [.NET 11 SDK](https://dotnet.microsoft.com/) (the projects target `net11.0` / `net11.0-windows10.0.19041.0`)
+- .NET 11 SDK (the projects target `net11.0` / `net11.0-windows10.0.19041.0`); the `Wasmtime` 51.0.2 NuGet package supplies the component runtime and Windows x64 native library
+- Rust + `cargo install wasm-tools --locked` only if you want to rebuild plugin `.wasm` components from source; the compiled bundled plugin and test fixture are committed
 - Windows App SDK 2.7 (restored automatically via NuGet; the app is unpackaged, x64, and self-contained for Windows App SDK)
 - Visual Studio 2026 18.12+ with **Bring Your Own Model / Custom Endpoint** and an OpenCode Go subscription/API key for the end-to-end scenario
 
@@ -42,8 +44,11 @@ AiProvider Router injects a **stable per-conversation** `x-opencode-session` (an
 dotnet build AiProviderRouter.sln -c Debug
 dotnet test tests/AiProviderRouter.Tests/AiProviderRouter.Tests.csproj
 
+# Optional: rebuild the bundled/test WIT components (committed .wasm files are used otherwise)
+pwsh -File tools/build-plugins.ps1
+
 # Run the app (unpackaged WinUI 3 exe)
-.\src\AiProviderRouter.App\bin\Debug\net11.0-windows10.0.19041.0\win-x64\AiProviderRouter.exe
+.\src\AiProviderRouter.App\bin\x64\Debug\net11.0-windows10.0.19041.0\win-x64\AiProviderRouter.exe
 ```
 
 Publish a release folder:
@@ -85,33 +90,43 @@ Local base URL: `http://127.0.0.1:8787/v1` (change the port in Settings).
 
 For OpenCode Go, `provider.BaseUrl` is `https://opencode.ai/inference/go/openai/v1` (the `chat-completions` base URL returned by `GET https://opencode.ai/inference/go/v1/models`). If you paste `https://opencode.ai/inference/go` or `https://opencode.ai/inference`, the app normalizes it to the OpenAI-compatible surface automatically.
 
-Other clients can address `/chat/completions` and `/models` without the `/v1` prefix too. Query strings are preserved. Request/response bodies are relayed byte-for-byte, except when the optional `stream_options.include_usage` injection applies.
+Other clients can address `/chat/completions` and `/models` without the `/v1` prefix too. Query strings are preserved. Request/response bodies are relayed byte-for-byte except when the stream usage option or an enabled plugin changes them. Plugin failures are fail-closed: a request that matches a plugin which traps, times out, exceeds limits or returns invalid output receives a local `500 plugin_error` (or the stream is aborted) rather than silently skipping the plugin.
+
+### Plugins
+
+Each routed request acquires a pipeline containing the enabled plugins assigned to its provider, in the order shown on the **Plugins** page:
+
+1. **Outgoing** — plugins run top-to-bottom against request headers/body. Router-stored API keys are applied after plugins run and are never exposed to them; sensitive headers are hidden unless a plugin has the `sensitive.headers` permission.
+2. **Upstream** — the request is sent with the transformed headers/body; `Content-Length` is recalculated by the HTTP stack.
+3. **Incoming** — response hooks run in reverse plugin order. Buffered responses allow status/header/body changes, while streaming responses transform each chunk and can append bytes in `flush`. Hop-by-hop headers and `Content-Length` stay router-controlled.
+
+Installed package state lives in `plugins.json`; packages live under `plugins/installed/<id>/<version>/`. See [docs/plugins.md](docs/plugins.md) for the WIT contract, manifest, permissions, sandbox limits, migration and build instructions.
 
 ### What gets injected
 
 | Header | Behavior |
 | --- | --- |
-| `x-opencode-session` | If the client already sent a non-empty value, it is preserved. Otherwise the router adds one (unless injection is disabled in Settings, or the endpoint is exempt — `GET/HEAD models`, `embeddings`, `systemone`). |
-| `User-Agent` | If override is enabled (default), replaced with the configured value. Otherwise the client's value is forwarded (falling back to the configured value if the client sent none). |
-| `Authorization` | Forwarded from the client, or replaced with `Bearer <router-stored key>` when the provider has **Use a router-stored API key** enabled. With stored-key mode, a missing key returns `503` JSON (`router_key_missing`) without calling upstream. |
+| `x-opencode-session` | The bundled **OpenCode Go Visual Studio Adaptor** plugin preserves an existing non-empty value. Otherwise it adds one (unless disabled/uninstalled or the endpoint is exempt — `GET/HEAD models`, `embeddings`, `systemone`). It is assigned to the `opencode-go` provider by default. |
+| `User-Agent` | Built in: if override is enabled (default), replaced with the configured value. Otherwise the client's value is forwarded (falling back to the configured value if the client sent none). |
+| `Authorization` | Built in: forwarded from the client, or replaced with `Bearer <router-stored key>` when the provider has **Use a router-stored API key** enabled. With stored-key mode, a missing key returns `503` JSON (`router_key_missing`) without calling upstream. |
 | `Accept-Encoding` | Dropped so upstream responses are never compressed in a way that hides usage events or breaks SSE relaying. |
 
 Hop-by-hop headers (`Connection`, `Transfer-Encoding`, `Content-Length`, `Host`, etc.) are handled by the HTTP stack.
 
-#### Session id derivation
+#### Session id derivation (bundled plugin)
 
-Precedence when the client does not send `x-opencode-session`:
+The bundled `opencode-go-session` component (`plugins/opencode-go-session`) implements this precedence when the client does not send `x-opencode-session`:
 
 1. **Previous response affinity** — for Responses API calls with `previous_response_id`, the router remembers which session produced that response id (`resp_...`) and reuses it.
 2. **Explicit body keys** — top-level `prompt_cache_key`, `session_id`, `conversation_id`, `thread_id`, or the same keys inside `metadata`.
 3. **Conversation fingerprint** — the first `user` message text (chat/Anthropic `messages`, or Responses `input` string/array). Multimodal parts contribute their type marker (for example `[image_url]`), so different first turns don't collide. The id is `"ses_" + first 16 bytes of SHA-256("conversation:" + normalized text)` in lowercase hex. It does **not** depend on the system prompt or later turns, so it stays stable across turns and is deterministic across restarts.
 4. **Random** — a random `ses_...` id if there is no anchor at all, so a chat request never reaches OpenCode Go without the header.
 
-Embeddings, `systemone` and models listing are exempt from session injection, matching OpenCode Go's docs.
+Embeddings, `systemone` and models listing are exempt from session injection, matching OpenCode Go's docs. To disable injection, disable or uninstall **OpenCode Go Visual Studio Adaptor** on the Plugins page (or change its provider filter).
 
 #### Streaming and usage
 
-- SSE (`text/event-stream`) responses are forwarded chunk-by-chunk and flushed immediately; the router parses events in parallel for token usage and Responses API ids without altering the bytes.
+- SSE (`text/event-stream`) responses are forwarded chunk-by-chunk and flushed immediately; enabled plugins may transform chunks and append bytes in `flush`, while the router parses the final client-facing SSE events for usage. Plugin hooks run in reverse order on responses.
 - When **Request token usage on streaming calls** is on (default), `stream_options.include_usage=true` is added to streaming Chat Completions bodies that don't already specify it. An explicit `include_usage` chosen by the caller is never overridden. Turn this off if a custom provider rejects `stream_options`.
 - Usage extraction understands OpenAI Chat Completions (`prompt_tokens`, `completion_tokens`, `prompt_tokens_details.cached_tokens`), OpenAI Responses (`input_tokens`, `output_tokens`, `input_tokens_details.cached_tokens`), and Anthropic-style `usage` objects. If a provider reports no usage, token fields show `—`.
 - Upstream errors are passed through with their original status code and body; router/connectivity failures return JSON errors (`upstream_unreachable` 502, `upstream_timeout` 504, `router_key_missing`/`router_key_error` 503, etc.).
@@ -128,9 +143,9 @@ The **Dashboard** shows:
 - Top models by call count, with average latency and tokens
 - The eight most recent requests
 
-The **Activity** page keeps the latest 500 calls with search, outcome filters, click-for-details (upstream URL, provider, model, result, latency, first token, streamed/buffered, token breakdown, session id and derivation source, payload sizes, whether the usage option was added, client User-Agent, error) and **Export CSV** of the filtered view. **Clear log** resets counters, per-model stats and records.
+The **Activity** page keeps the latest 500 calls with search, outcome filters, click-for-details (upstream URL, provider, model, result, latency, first token, streamed/buffered, token breakdown, session id and derivation source, payload sizes, whether the body was modified, plugin names/versions, hook invocation counts and durations, client User-Agent, error) and **Export CSV** of the filtered view. **Clear log** resets counters, per-model stats and records.
 
-Prompt and completion **content is never stored or logged**. Metrics are persisted to `%LOCALAPPDATA%\AiProviderRouter\metrics.json` (debounced) so they survive restarts; in-flight requests are not persisted.
+Prompt and completion **content is never stored or logged** by the router. Metrics are persisted to `%LOCALAPPDATA%\AiProviderRouter\metrics.json` (debounced) so they survive restarts; in-flight requests are not persisted. Plugins may write their own log messages (including payload data their permissions expose) through the host logging import; these are shown only in **Settings → Developer mode** and in `logs/plugins/plugin.log`.
 
 ![Activity](docs/screenshots/activity.png)
 
@@ -152,7 +167,9 @@ Prompt and completion **content is never stored or logged**. Metrics are persist
 
 - **Listen port** - 1024-65535; saving while running restarts Kestrel on the new port. If a client such as Visual Studio already points at the router, update its base URL to the new port.
 - **Start router when the app launches** — default on.
-- **Inject x-opencode-session**, **Override User-Agent** + value, **Request token usage on streaming calls** — applied live to subsequent requests.
+- **Plugins** — install local `.zip`/`.aiprplugin` packages or `.wasm` + sidecar `plugin.json`, enable/disable, edit provider filters, reorder outgoing transforms, update, roll back to the retained previous version, uninstall, and restore a missing bundled plugin. The bundled OpenCode Go Visual Studio Adaptor plugin is seeded from the old `Inject x-opencode-session` setting and is controlled here afterward.
+- **Override User-Agent** + value, **Request token usage on streaming calls** — applied live to subsequent requests.
+- **Developer mode** — reveals plugin logs with plugin/level filters, live/pause refresh, clear logs and open log folder. The previous built-in `Inject x-opencode-session` toggle was removed.
 - **Provider profiles** - add/edit/delete, activate, choose key mode. Every provider, including the default OpenCode Go profile, is a regular editable/deletable entry; the OpenCode Go preset is available when adding a provider. If you delete every provider, `/v1/...` returns HTTP 503 until you add one.
 - **Stored API keys** — encrypted with Windows DPAPI (current-user scope) before being written to `settings.json`; plaintext never touches disk. If DPAPI decryption fails (for example, the file was copied from another Windows account), calls return `503 router_key_error`.
 
@@ -162,35 +179,45 @@ Everything lives in `%LOCALAPPDATA%\AiProviderRouter` (override the folder with 
 
 | File | Purpose |
 | --- | --- |
-| `settings.json` | Port, provider profiles, header injection and startup settings. Protected keys are DPAPI blobs. Corrupt files are backed up as `settings.json.corrupt-*.json` and defaults are restored. |
-| `metrics.json` | Aggregates, per-minute buckets (24 h retention), per-model stats, session ids and latest 500 request records. |
+| `settings.json` | Port, provider profiles, User-Agent/usage options, Developer mode and startup settings. Protected keys are DPAPI blobs. Corrupt files are backed up as `settings.json.corrupt-*.json` and defaults are restored. |
+| `plugins.json` | Installed plugin enabled state, provider filters, order, approved permissions, source metadata, retained previous versions and bundled-seed migration marker. |
+| `plugins/installed/<id>/<version>/` | Active plugin package (`plugin.json` + `.wasm` component). `plugins/previous/...` keeps the rollback version. |
+| `metrics.json` | Aggregates, per-minute buckets (24 h retention), per-model stats, session ids and latest 500 request records (including plugin invocation summaries). |
 | `logs/app.log` | App-level diagnostics (startup/tray/UI failures). |
+| `logs/plugins/plugin.log` | JSONL plugin logs written through the host import, with size rotation and filters in Settings → Developer mode. |
 
 ## Architecture
 
 ```
+wit/http-transform.wit               Canonical WIT contract (aiproviderrouter:plugins@0.1.0)
+plugins/opencode-go-session/         Bundled OpenCode Go Visual Studio Adaptor plugin (Rust source + compiled .wasm + manifest)
 src/
   AiProviderRouter.Core/            net11.0 class library (no UI dependencies)
     Configuration/                  SettingsStore, DPAPI protection, JSON/atomic file helpers
     Models/                         RouterSettings, ProviderProfile, presets, RequestRecord
-    Sessions/                       SessionIdResolver, SessionAffinityStore, SseEventAccumulator
+    Plugins/                        Plugin package/manifest validation, PluginManager (install/update/rollback/
+                                    providers/order), PluginRuntime (Wasmtime), PluginPipeline (permissions/
+                                    transforms/trace), PluginLogStore, WIT value codec
+    Sessions/                       SseEventAccumulator (session derivation now lives in the WIT plugin)
     Proxy/                          RouterRequestHandler, StreamUsageInjector, UsageParser,
                                     RouterServer (Kestrel), RouterEngine (lifecycle)
     Metrics/                        MetricsStore, MetricsSnapshot
   AiProviderRouter.App/             Unpackaged WinUI 3 app (net11.0-windows10.0.19041.0, x64)
     App.xaml(.cs)                   Theming, single-instance mutex, tray wiring, clean exit
     MainWindow.xaml(.cs)            Custom title bar, NavigationView with footer Settings item, toast
-    Views/                          Dashboard, Providers, Activity, Settings pages
+    Views/                          Dashboard, Providers, Plugins, Activity, Settings pages
     Controls/MiniBarChart.cs        Shape-based request-volume chart (no chart library)
     Services/                       AppServices, TrayIcon (Win32 Shell_NotifyIcon), clipboard,
                                     auto-start, app log
-    ViewModels/, UiHelpers.cs       Row view models, formatting, theme brush lookup
+    ViewModels/, UiHelpers.cs       Row view models (including plugin log rows), formatting, theme brush lookup
 tests/
-  AiProviderRouter.Tests/           xUnit tests (48 tests)
+  AiProviderRouter.Tests/           xUnit tests (102 tests)
+  fixtures/plugins/test-transform/  Rust fixture WIT component + manifest for transform/sandbox tests
 tools/generate-icons.ps1            Generates AppIcon.ico / AppIconStopped.ico / AppIcon.png
+tools/build-plugins.ps1             Rebuilds and validates committed WIT component binaries
 ```
 
-`RouterRequestHandler` is the core: it resolves the provider from the path, reads the request body once, parses JSON for the model/session/usage option, resolves the session id, builds a clean upstream request, streams the response back (buffered with length for non-SSE), extracts usage, and records the result in `MetricsStore`. Settings are cloned on read, so edits apply atomically to later requests without restarting.
+`RouterRequestHandler` is the core: it resolves the provider from the path, reads the request body once, applies the optional usage option, acquires a pinned plugin pipeline, runs outgoing plugins, applies stored credentials, sends upstream, runs incoming plugins (headers/body or streaming chunks + flush), relays the final response, extracts usage, and records the result in `MetricsStore`. `PluginRuntime` compiles each component once, uses one Wasmtime store per plugin serialized by a semaphore, and enforces per-hook fuel/time, memory, header and body limits. Settings are cloned on read; plugin updates retire old runtimes only after in-flight request leases finish.
 
 ### Tests
 
@@ -198,18 +225,19 @@ tools/generate-icons.ps1            Generates AppIcon.ico / AppIconStopped.ico /
 dotnet test tests/AiProviderRouter.Tests/AiProviderRouter.Tests.csproj
 ```
 
-Coverage highlights:
+Coverage highlights (102 tests):
 
-- Session resolution: existing header precedence, stable first-user-message fingerprint across turns/system changes, content arrays, Responses string/array input, body keys, `previous_response_id` affinity, exemptions, empty/invalid bodies.
-- Stream/usage parsing: `stream_options.include_usage` injection rules, split/CRLF/multiline SSE events, Chat Completions / Responses / Anthropic usage extraction, cached tokens.
-- Live proxy integration tests with a real Kestrel mock upstream and a real `RouterServer`: header forwarding/override, streaming pass-through, usage capture, error status/body pass-through, unreachable upstream 502, stored key override, path-pinned providers, missing stored key 503, Responses chaining, live setting changes, exempt models listing.
-- Metrics aggregation/persistence/clear, settings validation/normalization/corrupt recovery, DPAPI round-trip, engine start/stop/restart/port conflict.
+- Bundled OpenCode plugin parity: existing header preservation, stable first-user-message fingerprints across turns/system changes, content arrays and multimodal markers, Responses string/array inputs, explicit body keys, metadata keys, buffered and split-chunk SSE `previous_response_id` affinity, exempt endpoints, generated ids, Anthropic messages, provider filtering, and hidden credential preservation.
+- Plugin runtime/pipeline: real WIT component transforms for request/response headers and bodies, streaming chunk transform + flush bytes, reverse incoming ordering, sensitive-header permission gating and escalation, fail-closed errors/invalid output, trap quarantine and reload, fuel/time/memory limits, payload/header limits, and host-import logging with request metadata.
+- Local package lifecycle: manifest/digest validation, zip/sidecar/directory package reading and traversal rejection, semver precedence, bundled seeding and legacy setting migration, update/rollback/uninstall, provider filters/order persistence across restarts, permission escalation approval, corrupt state recovery, tamper detection/load errors, and rate-limited/rotating/clearing plugin logs.
+- Proxy integration with real Kestrel mock upstreams: all existing routing, stored key, streaming passthrough/usage, error passthrough and settings tests plus end-to-end plugin request/response transformations, streaming chunk/flush relay, and local `500 plugin_error` fail-closed behavior with no upstream call.
+- Session/stream parsing helpers, metrics aggregation/persistence/clear, settings validation/normalization/corrupt recovery, DPAPI round-trip, engine start/stop/restart/port conflict.
 
 Manual smoke test against the real OpenCode Go endpoint (through the running app):
 
 ```powershell
 # Without a valid key: OpenCode Go should answer 401 "Invalid credential" / "requires an API key"
-# instead of 400 MissingSessionID, proving x-opencode-session reached it.
+# instead of 400 MissingSessionID, proving the bundled plugin's x-opencode-session reached it.
 $body = '{"model":"deepseek-v4.1-flash","messages":[{"role":"user","content":"Say hello"}],"max_tokens":16}'
 Invoke-WebRequest http://127.0.0.1:8787/v1/chat/completions -Method Post -ContentType 'application/json' -Body $body -SkipHttpErrorCheck
 
@@ -221,7 +249,9 @@ Invoke-WebRequest http://127.0.0.1:8787/v1/chat/completions -Method Post -Conten
 
 - The endpoint is HTTP on loopback only; there is no TLS or LAN exposure by design.
 - OpenCode Go's free-tier chat models are only available inside OpenCode; this router targets paid/Go models per OpenCode's harness docs.
-- Token counts depend on what upstream reports. Chat Completions streaming usage generally requires `stream_options.include_usage` (injected by default); some custom providers may not return usage.
-- `previous_response_id` session affinity is kept in memory (up to 2,000 response ids) and resets when the router restarts; stateless conversations still derive the same deterministic session from their first user message.
+- Token counts depend on what upstream reports. Chat Completions streaming usage generally requires `stream_options.include_usage` (injected by default); some custom providers may not return usage. If a plugin rewrites the final SSE bytes into a form the usage parser cannot read, token counts may be missing while the transformed stream is still delivered.
+- `previous_response_id` session affinity is kept in the plugin runtime's memory (up to 2,000 response ids) and resets when the router restarts or the plugin runtime is reloaded; stateless conversations still derive the same deterministic session from their first user message.
+- Plugins are local-only in this release. Registry discovery/update support (OCI/GHCR) is planned; no network calls are made for plugin distribution yet. See [docs/plugins.md](docs/plugins.md).
+- Plugin execution is fail-closed. If the bundled plugin is missing, disabled, uninstalled or has a load error, OpenCode Go requests are not silently given built-in session injection.
 - Visual Studio's BYOM capabilities (tools, reasoning effort, vision, context limits) depend on both VS and the upstream model; the router forwards bodies and streaming responses unchanged. Configure the Custom Endpoint with `http://127.0.0.1:<port>/v1`.
 - The app is unpackaged (`WindowsPackageType=None`) and built for x64.

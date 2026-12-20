@@ -1,6 +1,7 @@
 using AiProviderRouter.Core.Configuration;
 using AiProviderRouter.Core.Metrics;
 using AiProviderRouter.Core.Models;
+using AiProviderRouter.Core.Plugins;
 
 namespace AiProviderRouter.Core.Proxy;
 
@@ -12,15 +13,17 @@ public sealed class RouterEngine : IAsyncDisposable
 {
     private readonly SettingsStore _settings;
     private readonly MetricsStore _metrics;
+    private readonly PluginManager _plugins;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly object _statusGate = new();
     private RouterServer? _server;
     private RouterStatus _status;
 
-    public RouterEngine(SettingsStore settings, MetricsStore metrics)
+    public RouterEngine(SettingsStore settings, MetricsStore metrics, PluginManager plugins)
     {
         _settings = settings;
         _metrics = metrics;
+        _plugins = plugins;
         _status = new RouterStatus(false, settings.Current.Port, null, null);
     }
 
@@ -104,7 +107,7 @@ public sealed class RouterEngine : IAsyncDisposable
         }
 
         var port = _settings.Current.Port;
-        var server = new RouterServer(_settings, _metrics);
+        var server = new RouterServer(_settings, _metrics, _plugins);
         try
         {
             await server.StartAsync(port).ConfigureAwait(false);

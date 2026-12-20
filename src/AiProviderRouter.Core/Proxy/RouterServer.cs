@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using AiProviderRouter.Core.Configuration;
 using AiProviderRouter.Core.Metrics;
+using AiProviderRouter.Core.Plugins;
 using AiProviderRouter.Core.Sessions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -27,16 +28,17 @@ public sealed class RouterServer : IAsyncDisposable
 
     private readonly SettingsStore _settings;
     private readonly MetricsStore _metrics;
-    private readonly SessionAffinityStore _affinity = new();
+    private readonly PluginManager _plugins;
     private readonly object _gate = new();
     private WebApplication? _app;
     private HttpClient? _http;
     private DateTimeOffset _startedAtUtc;
 
-    public RouterServer(SettingsStore settings, MetricsStore metrics)
+    public RouterServer(SettingsStore settings, MetricsStore metrics, PluginManager plugins)
     {
         _settings = settings;
         _metrics = metrics;
+        _plugins = plugins;
     }
 
     public int Port { get; private set; }
@@ -83,7 +85,7 @@ public sealed class RouterServer : IAsyncDisposable
 
         var app = builder.Build();
         var http = CreateHttpClient();
-        var handler = new RouterRequestHandler(_settings, _metrics, http, _affinity);
+        var handler = new RouterRequestHandler(_settings, _metrics, http, _plugins);
         var version = typeof(RouterServer).Assembly.GetName().Version?.ToString(3) ?? "1.0.0";
         var startedAt = DateTimeOffset.UtcNow;
 
