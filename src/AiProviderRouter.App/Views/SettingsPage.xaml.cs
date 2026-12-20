@@ -43,13 +43,22 @@ public sealed partial class SettingsPage : Page
         var settings = Services.Settings.Current;
         PortBox.Value = settings.Port;
         StartOnLaunchToggle.IsOn = settings.StartRouterOnLaunch;
-        try
-        {
-            StartWithWindowsToggle.IsOn = AutoStartManager.IsEnabled();
-        }
-        catch
+        if (PackagingInfo.IsPackaged)
         {
             StartWithWindowsToggle.IsOn = settings.StartWithWindows;
+            _ = RefreshStartupTaskStatusAsync();
+        }
+        else
+        {
+            StartupStatusText.Visibility = Visibility.Collapsed;
+            try
+            {
+                StartWithWindowsToggle.IsOn = AutoStartManager.IsEnabled();
+            }
+            catch
+            {
+                StartWithWindowsToggle.IsOn = settings.StartWithWindows;
+            }
         }
 
         DeveloperModeToggle.IsOn = settings.DeveloperMode;
@@ -58,6 +67,19 @@ public sealed partial class SettingsPage : Page
         SaveStatusText.Text = string.Empty;
         PopulatePluginFilter();
         RefreshPluginLogs(force: true);
+    }
+
+    private async Task RefreshStartupTaskStatusAsync()
+    {
+        ApplyStartupTaskStatus(await StartupTaskService.GetStatusAsync());
+    }
+
+    private void ApplyStartupTaskStatus(StartupTaskStatus status)
+    {
+        StartWithWindowsToggle.IsOn = status.IsEnabled;
+        StartWithWindowsToggle.IsEnabled = status.IsSupported;
+        StartupStatusText.Text = status.StatusNote;
+        StartupStatusText.Visibility = Visibility.Visible;
     }
 
     private void DeveloperModeToggle_Toggled(object sender, RoutedEventArgs e)
@@ -281,15 +303,26 @@ public sealed partial class SettingsPage : Page
         var port = (int)Math.Round(portValue);
 
         var wantStartWithWindows = StartWithWindowsToggle.IsOn;
-        try
+        var startWithWindowsEnabled = wantStartWithWindows;
+        StartupTaskStatus? startupStatus = null;
+        if (PackagingInfo.IsPackaged)
         {
-            AutoStartManager.Apply(wantStartWithWindows);
+            startupStatus = await StartupTaskService.SetEnabledAsync(wantStartWithWindows);
+            startWithWindowsEnabled = startupStatus.IsEnabled;
+            ApplyStartupTaskStatus(startupStatus);
         }
-        catch (Exception ex)
+        else
         {
-            StartWithWindowsToggle.IsOn = AutoStartManager.IsEnabled();
-            await ShowErrorAsync("Could not update Windows startup", $"The sign-in entry could not be changed: {ex.Message}");
-            return;
+            try
+            {
+                AutoStartManager.Apply(wantStartWithWindows);
+            }
+            catch (Exception ex)
+            {
+                StartWithWindowsToggle.IsOn = AutoStartManager.IsEnabled();
+                await ShowErrorAsync("Could not update Windows startup", $"The sign-in entry could not be changed: {ex.Message}");
+                return;
+            }
         }
 
         var before = Services.Settings.Current;
@@ -301,7 +334,7 @@ public sealed partial class SettingsPage : Page
             {
                 s.Port = port;
                 s.StartRouterOnLaunch = StartOnLaunchToggle.IsOn;
-                s.StartWithWindows = wantStartWithWindows;
+                s.StartWithWindows = startWithWindowsEnabled;
                 s.DeveloperMode = DeveloperModeToggle.IsOn;
             });
         }
@@ -345,6 +378,13 @@ public sealed partial class SettingsPage : Page
 
                 SaveStatusText.Text = "Saved.";
                 App.Current.MainWindow?.ShowToast("Settings saved");
+            }
+
+            if (startWithWindowsEnabled != wantStartWithWindows)
+            {
+                var note = startupStatus?.StatusNote ?? "Windows did not enable the startup task.";
+                SaveStatusText.Text = "Settings saved, but Start with Windows is still off.";
+                await ShowErrorAsync("Start with Windows", note);
             }
         }
         finally

@@ -21,6 +21,10 @@ coverage/
 *.coverage
 *.coveragexml
 
+# MSIX / Store package output
+AppPackages/
+BundleArtifacts/
+
 # Logs and local state
 *.log
 logs/

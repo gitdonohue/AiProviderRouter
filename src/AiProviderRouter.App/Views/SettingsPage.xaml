@@ -121,22 +121,28 @@
                             VerticalAlignment="Center" />
                     </Grid>
 
-                    <Grid ColumnSpacing="16">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <StackPanel Spacing="3">
-                            <TextBlock Text="Start automatically when I sign in to Windows" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource PrimaryTextBrush}" />
-                            <TextBlock Text="Adds AiProvider Router to your user sign-in items and starts it minimised in the tray (no elevation needed)." Style="{StaticResource SectionSubtitleStyle}" />
-                        </StackPanel>
-                        <ToggleSwitch
-                            x:Name="StartWithWindowsToggle"
-                            Grid.Column="1"
-                            OnContent="On"
-                            OffContent="Off"
-                            VerticalAlignment="Center" />
-                    </Grid>
+                    <StackPanel Spacing="6">
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Spacing="3">
+                                <TextBlock Text="Start automatically when I sign in to Windows" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource PrimaryTextBrush}" />
+                                <TextBlock Text="Starts AiProvider Router minimised in the tray when you sign in to Windows (no elevation needed)." Style="{StaticResource SectionSubtitleStyle}" />
+                            </StackPanel>
+                            <ToggleSwitch
+                                x:Name="StartWithWindowsToggle"
+                                Grid.Column="1"
+                                OnContent="On"
+                                OffContent="Off"
+                                VerticalAlignment="Center" />
+                        </Grid>
+                        <TextBlock
+                            x:Name="StartupStatusText"
+                            Style="{StaticResource SectionSubtitleStyle}"
+                            Visibility="Collapsed" />
+                    </StackPanel>
                 </StackPanel>
             </Border>
 

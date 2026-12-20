@@ -45,7 +45,8 @@ public partial class App : Application
         _dispatcher = DispatcherQueue.GetForCurrentThread();
 
         var startMinimized = Environment.GetCommandLineArgs()
-            .Any(a => a.Equals("--minimized", StringComparison.OrdinalIgnoreCase));
+            .Any(a => a.Equals("--minimized", StringComparison.OrdinalIgnoreCase))
+            || StartupTaskService.IsLaunchedByStartupTask();
 
         MainWindow = new MainWindow();
 
