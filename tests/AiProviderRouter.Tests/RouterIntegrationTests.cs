@@ -693,6 +693,70 @@ public class RouterIntegrationTests
     }
 
     [Fact]
+    public async Task Provider_profiles_support_custom_credential_header_and_default_headers()
+    {
+        await using var harness = await Harness.StartAsync();
+        harness.Settings.Update(s =>
+        {
+            s.Providers.Add(new ProviderProfile
+            {
+                Id = "anthropic-test",
+                Name = "Anthropic Test",
+                BaseUrl = harness.Upstream.BaseUrl,
+                Description = "Anthropic-style provider test.",
+                UseStoredApiKey = true,
+                ProtectedApiKey = ApiKeyProtector.Protect("anthropic-secret"),
+                ApiKeyHeader = "x-api-key",
+                ApiKeyPrefix = string.Empty,
+                DefaultHeaders = new List<ProviderHeader>
+                {
+                    new("anthropic-version", "2023-06-01"),
+                },
+            });
+            s.ActiveProviderId = "anthropic-test";
+        });
+
+        harness.Upstream.Responder = async (_, context) =>
+        {
+            context.Response.ContentType = "application/json";
+            await context.Response.WriteAsync("""{"id":"msg_1","type":"message","usage":{"input_tokens":12,"output_tokens":3}}""");
+        };
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/v1/messages")
+        {
+            Content = new StringContent(
+                """{"model":"claude-test","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}""",
+                Encoding.UTF8,
+                "application/json"),
+        };
+        request.Headers.TryAddWithoutValidation("Authorization", "Bearer client-auth");
+        request.Headers.TryAddWithoutValidation("x-api-key", "client-x-api-key");
+        request.Headers.TryAddWithoutValidation("anthropic-version", "2020-01-01");
+
+        using var response = await harness.Client.SendAsync(request);
+        var body = await response.Content.ReadAsStringAsync();
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("\"msg_1\"", body);
+        var upstream = Assert.Single(harness.Upstream.RequestList);
+        Assert.Equal("/v1/messages", upstream.Path);
+        Assert.Equal("anthropic-secret", upstream.Headers["x-api-key"]);
+        Assert.False(upstream.Headers.ContainsKey("authorization"));
+        Assert.Equal("2023-06-01", upstream.Headers["anthropic-version"]);
+        Assert.Equal("TestRouter/1.0 (integration-test)", upstream.Headers["user-agent"]);
+        Assert.Equal(
+            """{"model":"claude-test","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}""",
+            upstream.Body);
+
+        Assert.True(await Eventually.TrueAsync(() => harness.Metrics.GetSnapshot().TotalRequests == 1));
+        var record = Assert.Single(harness.Metrics.GetSnapshot().Recent);
+        Assert.Equal("anthropic-test", record.ProviderId);
+        Assert.Equal(12, record.PromptTokens);
+        Assert.Equal(3, record.CompletionTokens);
+        Assert.Equal(15, record.TotalTokens);
+    }
+
+    [Fact]
     public async Task Plugin_transforms_outgoing_request_and_buffered_response_end_to_end()
     {
         await using var harness = await Harness.StartAsync();

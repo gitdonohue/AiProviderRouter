@@ -28,6 +28,12 @@
     <Content Include="..\..\plugins\header-injection\header-injection.wasm" Link="plugins\header-injection\header-injection.wasm">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+    <Content Include="..\..\plugins\anthropic-provider\plugin.json" Link="plugins\anthropic-provider\plugin.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\..\plugins\anthropic-provider\anthropic-provider.wasm" Link="plugins\anthropic-provider\anthropic-provider.wasm">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
   </ItemGroup>
 
 </Project>

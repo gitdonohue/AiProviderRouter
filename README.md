@@ -21,9 +21,9 @@ AiProvider Router ships sandboxed **WIT/WebAssembly plugins**: the Rust `opencod
 
 - **Local endpoint** — Kestrel on `127.0.0.1:8787` (loopback only, configurable port). OpenAI-compatible paths under `/v1/...`: Chat Completions, Responses, Models, Embeddings and any future `/v1/*` route are passed through.
 - **Fixes `400 MissingSessionID` via a real plugin** — the bundled `opencode-go-session` WebAssembly component derives `ses_<32 hex>` from the first user message, so it stays stable across turns even when system prompts change; also understands `prompt_cache_key`, `session_id` / `conversation_id` / `thread_id`, `metadata.*`, and Responses API `previous_response_id` chains. An existing `x-opencode-session` from the client is always preserved. The old built-in Core resolver has been removed; disabling or uninstalling the plugin disables session injection.
-- **WIT/WASM plugin system** — plugins are WebAssembly components implementing [`wit/plugin-interface.wit`](wit/plugin-interface.wit), compiled and run in Wasmtime with fuel, wall-clock, memory, header and payload limits. Plugins can have manifest-declared settings, transform outgoing request headers/bodies and incoming response headers/bodies/chunks. Local install/update/rollback/uninstall, enable/disable, provider filters, execution order and per-plugin settings are managed on the **Plugins** page. Bundled plugins are implemented in Rust and C# (componentize-dotnet compiled to WASM), with compiled components committed. See [docs/plugins.md](docs/plugins.md). Distribution through OCI registries is a planned follow-up; this version is local-only.
+- **WIT/WASM plugin system** — plugins are WebAssembly components implementing [`wit/plugin-interface.wit`](wit/plugin-interface.wit), compiled and run in Wasmtime with fuel, wall-clock, memory, header and payload limits. Transform plugins can have manifest-declared settings and transform outgoing request headers/bodies and incoming response bodies/chunks. **Provider-catalog plugins** (`kind: "provider"`) contribute options to the Add Provider dialog and never run in the request pipeline. Local install/update/rollback/uninstall, enable/disable, provider filters, execution order and per-plugin settings are managed on the **Plugins** page. Bundled plugins are implemented in Rust and C# (componentize-dotnet compiled to WASM), with compiled components committed. See [docs/plugins.md](docs/plugins.md). Distribution through OCI registries is a planned follow-up; this version is local-only.
 - **User-Agent and streaming usage are plugins** — the C# `Header injection` plugin owns the former Settings card: `Override User-Agent` + value (default `AiProviderRouter/1.0 (Visual Studio Copilot)`) and `Request token usage on streaming calls` (`stream_options.include_usage=true` for streaming Chat Completions unless already set). Existing settings migrate into the plugin automatically.
-- **Multiple providers, one endpoint** - manage provider profiles with presets for OpenCode Go, OpenCode pay-as-you-go, OpenAI, OpenRouter, Ollama and custom URLs. OpenCode Go starts as the default profile on first run but is not special: it can be edited or deleted like any other provider. Switch the active route with one click; every provider also gets a dedicated prefix `/p/{provider-id}/v1/...`.
+- **Multiple providers, one endpoint** - manage provider profiles with built-in presets for OpenCode Go, OpenCode pay-as-you-go, OpenAI, OpenRouter, Ollama and custom URLs, plus presets contributed by plugins. The bundled Rust **Anthropic provider** plugin adds an **Anthropic** preset (`https://api.anthropic.com/v1`, native Messages API `/v1/messages`, `x-api-key` credential header and `anthropic-version: 2023-06-01` default header). OpenCode Go starts as the default profile on first run but is not special: it can be edited or deleted like any other provider. Switch the active route with one click; every provider also gets a dedicated prefix `/p/{provider-id}/v1/...`.
 - **API key flexibility** - forward the key each client sends (default; Visual Studio already holds your OpenCode key) or store a per-provider key encrypted with Windows DPAPI that replaces the client's `Authorization` header.
 - **Tray icon** — closing the window hides it to the notification area; the router keeps serving. Left-click reopens the window; right-click opens the menu: Open, Start/Stop router, Copy endpoint URL, Open data folder, Exit. Launching the `.exe` again brings the running instance to the front.
 - **Observability** — live dashboard (requests, success rate, average latency and first-token latency, prompt/completion/cached tokens, sessions routed, 30-minute request-volume chart, top models, recent requests), an Activity log with filters, plugin invocation details and CSV export, and a **Developer mode** in Settings that reveals filterable/live plugin logs.
@@ -83,6 +83,7 @@ Local base URL: `http://127.0.0.1:8787/v1` (change the port in Settings).
 | `POST /v1/responses` | `{provider.BaseUrl}/responses` |
 | `GET /v1/models` | `{provider.BaseUrl}/models` |
 | `POST /v1/embeddings` | `{provider.BaseUrl}/embeddings` |
+| `POST /v1/messages` | `{provider.BaseUrl}/messages` (Anthropic Messages API path) |
 | any other `/v1/...` | `{provider.BaseUrl}/...` (catch-all pass-through) |
 | `POST /p/{provider-id}/v1/...` | same mapping, but pinned to that provider |
 | `GET /health` | router status JSON (not proxied) |
@@ -100,7 +101,7 @@ Each routed request acquires a pipeline containing the enabled plugins assigned 
 2. **Upstream** — the request is sent with the transformed headers/body; `Content-Length` is recalculated by the HTTP stack.
 3. **Incoming** — response hooks run in reverse plugin order. Buffered responses allow status/header/body changes, while streaming responses transform each chunk and can append bytes in `flush`. Hop-by-hop headers and `Content-Length` stay router-controlled.
 
-Installed package state lives in `plugins.json`; packages live under `plugins/installed/<id>/<version>/`. See [docs/plugins.md](docs/plugins.md) for the WIT contract, manifest, permissions, sandbox limits, migration and build instructions.
+Installed package state lives in `plugins.json`; packages live under `plugins/installed/<id>/<version>/`. Transform plugins run in the request pipeline; provider-catalog plugins (`kind: "provider"`) are invoked only when **Add Provider** is opened to list plugin-provided presets. The bundled **Anthropic provider** plugin supplies `key`, `name`, `base-url`, `description`, `api-key-header`, `api-key-prefix` and default headers from its Rust component; provider profiles created from it store those auth/header choices. Presets are validated and duplicate keys/names/URLs are ignored with a log entry. See [docs/plugins.md](docs/plugins.md) and the example READMEs in [`plugins/opencode-go-session`](plugins/opencode-go-session/README.md), [`plugins/header-injection`](plugins/header-injection/README.md) and [`plugins/anthropic-provider`](plugins/anthropic-provider/README.md) for the WIT contract, manifest, provider-catalog interface, permissions, sandbox limits, migration and build instructions.
 
 ### What gets injected
 
@@ -167,9 +168,9 @@ Prompt and completion **content is never stored or logged** by the router. Metri
 
 - **Listen port** - 1024-65535; saving while running restarts Kestrel on the new port. If a client such as Visual Studio already points at the router, update its base URL to the new port.
 - **Start router when the app launches** — default on.
-- **Plugins** — install local `.zip`/`.aiprplugin` packages or `.wasm` + sidecar `plugin.json`, enable/disable, edit provider filters, configure manifest-declared plugin settings, reorder outgoing transforms, update, roll back to the retained previous version, uninstall, and restore a missing bundled plugin. The bundled **OpenCode Go Visual Studio Adaptor** is seeded from the old `Inject x-opencode-session` setting; the C# **Header injection** plugin receives the old User-Agent and streaming-usage settings. Both are controlled here afterward. The former Settings **Header injection** card was removed.
+- **Plugins** — install local `.zip`/`.aiprplugin` packages or `.wasm` + sidecar `plugin.json`, enable/disable, edit provider filters, configure manifest-declared plugin settings, reorder plugins, update, roll back to the retained previous version, uninstall, and restore missing bundled plugins. The bundled **OpenCode Go Visual Studio Adaptor** is seeded from the old `Inject x-opencode-session` setting; the C# **Header injection** plugin receives the old User-Agent and streaming-usage settings; the Rust **Anthropic provider** plugin supplies the Add Provider Anthropic preset. All are controlled here afterward. The former Settings **Header injection** card was removed.
 - **Developer mode** — reveals plugin logs with plugin/level filters, live/pause refresh, clear logs and open log folder.
-- **Provider profiles** - add/edit/delete, activate, choose key mode. Every provider, including the default OpenCode Go profile, is a regular editable/deletable entry; the OpenCode Go preset is available when adding a provider. If you delete every provider, `/v1/...` returns HTTP 503 until you add one.
+- **Provider profiles** - add/edit/delete, activate, choose key mode. Profiles store a credential header/prefix (default `Authorization` / `Bearer `) and optional default headers from the selected preset (Anthropic uses `x-api-key` with an empty prefix and `anthropic-version: 2023-06-01`). Add Provider lists built-in presets plus enabled provider-plugin presets. Every provider, including the default OpenCode Go profile, is regular and editable/deletable. If you delete every provider, `/v1/...` returns HTTP 503 until you add one.
 - **Stored API keys** — encrypted with Windows DPAPI (current-user scope) before being written to `settings.json`; plaintext never touches disk. If DPAPI decryption fails (for example, the file was copied from another Windows account), calls return `503 router_key_error`.
 
 ## Local data
@@ -189,8 +190,9 @@ Everything lives in `%LOCALAPPDATA%\AiProviderRouter` (override the folder with 
 
 ```
 wit/plugin-interface.wit             Canonical plugin interface WIT contract (aiproviderrouter:plugins@0.1.0)
-plugins/opencode-go-session/         Bundled OpenCode Go Visual Studio Adaptor plugin (Rust source + compiled .wasm + manifest)
-plugins/header-injection/            Bundled Header injection plugin (C# source, componentize-dotnet project + compiled WASM component + manifest)
+plugins/opencode-go-session/         Bundled OpenCode Go Visual Studio Adaptor transform plugin (Rust source + compiled .wasm + manifest)
+plugins/header-injection/            Bundled Header injection transform plugin (C# source, componentize-dotnet project + compiled WASM component + manifest)
+plugins/anthropic-provider/          Bundled Anthropic provider-catalog plugin (Rust source + compiled .wasm + manifest)
 src/
   AiProviderRouter.Core/            net11.0 class library (no UI dependencies)
     Configuration/                  SettingsStore, DPAPI protection, JSON/atomic file helpers
@@ -210,7 +212,7 @@ src/
                                     auto-start, app log
     ViewModels/, UiHelpers.cs       Row view models (including plugin log rows), formatting, theme brush lookup
 tests/
-  AiProviderRouter.Tests/           xUnit tests (124 tests)
+  AiProviderRouter.Tests/           xUnit tests (129 tests)
   fixtures/plugins/test-transform/  Rust fixture WIT component + manifest for transform/sandbox tests
 tools/generate-icons.cs             Single-file C# tool: generates AppIcon.ico / AppIconStopped.ico / AppIcon.png
 tools/build-plugins.cs              Single-file C# tool: rebuilds and validates committed Rust and C# WIT component binaries
@@ -224,12 +226,13 @@ tools/build-plugins.cs              Single-file C# tool: rebuilds and validates 
 dotnet test tests/AiProviderRouter.Tests/AiProviderRouter.Tests.csproj
 ```
 
-Coverage highlights (124 tests):
+Coverage highlights (129 tests):
 
+- Provider-catalog plugin (Anthropic, Rust): `kind: "provider"` manifest rules, bundled seeding, preset output validation (URL, `x-api-key` header/prefix, `anthropic-version` default header), exclusion from transform pipelines, enable/disable/uninstall and missing-bundled restore, plus end-to-end `/v1/messages` forwarding using router-stored credentials with the custom header and default headers.
 - Header injection plugin (C# compiled to WASM): defaults, custom User-Agent value, preservation when override is off, fallback when the client sends none, streaming-usage rule matrix (existing options, explicit `include_usage`, non-streaming, Responses, malformed JSON), manifest settings validation, disable/provider filtering, migration from old settings and startup updates preserving settings.
 - Bundled OpenCode plugin parity: existing header preservation, stable first-user-message fingerprints across turns/system changes, content arrays and multimodal markers, Responses string/array inputs, explicit body keys, metadata keys, buffered and split-chunk SSE `previous_response_id` affinity, exempt endpoints, generated ids, Anthropic messages, provider filtering, and hidden credential preservation.
 - Plugin runtime/pipeline: real WIT component transforms for request/response headers and bodies, streaming chunk transform + flush bytes, reverse incoming ordering, sensitive-header permission gating and escalation, fail-closed errors/invalid output, trap quarantine and reload, fuel/time/memory limits, payload/header limits, and host-import logging with request metadata.
-- Local package lifecycle: manifest/digest validation, zip/sidecar/directory package reading and traversal rejection, semver precedence, bundled seeding for both plugins and legacy setting migration, update/rollback/uninstall, provider filters/order persistence across restarts, permission escalation approval, corrupt state recovery, tamper detection/load errors, and rate-limited/rotating/clearing plugin logs.
+- Local package lifecycle: manifest/digest validation, zip/sidecar/directory package reading and traversal rejection, semver precedence, bundled seeding for all bundled plugins and legacy setting migration, update/rollback/uninstall, provider filters/order persistence across restarts, permission escalation approval, corrupt state recovery, tamper detection/load errors, and rate-limited/rotating/clearing plugin logs.
 - Proxy integration with real Kestrel mock upstreams: all existing routing, stored key, streaming passthrough/usage, error passthrough tests plus end-to-end plugin request/response transformations, streaming chunk/flush relay, and local `500 plugin_error` fail-closed behavior with no upstream call.
 - Stream/usage parsing helpers, metrics aggregation/persistence/clear, settings validation/normalization/corrupt recovery, DPAPI round-trip, engine start/stop/restart/port conflict.
 
@@ -253,5 +256,6 @@ Invoke-WebRequest http://127.0.0.1:8787/v1/chat/completions -Method Post -Conten
 - `previous_response_id` session affinity is kept in the plugin runtime's memory (up to 2,000 response ids) and resets when the router restarts or the plugin runtime is reloaded; stateless conversations still derive the same deterministic session from their first user message.
 - Plugins are local-only in this release. Registry discovery/update support (OCI/GHCR) is planned; no network calls are made for plugin distribution yet. See [docs/plugins.md](docs/plugins.md).
 - Plugin execution is fail-closed. If a bundled plugin is missing, disabled, uninstalled or has a load error, its transformation is not silently performed by built-in code.
+- The Anthropic provider plugin supplies the native Anthropic Messages API preset (`POST /v1/messages` → `https://api.anthropic.com/v1/messages` with `x-api-key` and `anthropic-version`). It does not translate OpenAI Chat Completions/Responses payloads into Anthropic's request/response format, so Visual Studio's OpenAI-format custom endpoint still needs an OpenAI-compatible upstream or a future translation plugin.
 - Visual Studio's BYOM capabilities (tools, reasoning effort, vision, context limits) depend on both VS and the upstream model; the router forwards bodies and streaming responses unchanged. Configure the Custom Endpoint with `http://127.0.0.1:<port>/v1`.
 - The app is unpackaged (`WindowsPackageType=None`) and built for x64.

@@ -114,6 +114,16 @@ public static class PluginIds
 {
     public const string OpenCodeGoSession = "opencode-go-session";
     public const string HeaderInjection = "header-injection";
+    public const string AnthropicProvider = "anthropic-provider";
+}
+
+public static class PluginKinds
+{
+    /// <summary>Request/response transformation plugin (default when manifest omits kind).</summary>
+    public const string Transform = "transform";
+
+    /// <summary>Provider-catalog plugin that exports Add Provider presets.</summary>
+    public const string Provider = "provider";
 }
 
 /// <summary>The immutable description of a plugin package (`plugin.json`).</summary>
@@ -126,6 +136,8 @@ public sealed class PluginManifest
     public string Description { get; set; } = string.Empty;
     public string ApiVersion { get; set; } = PluginContract.ApiVersion;
     public string Component { get; set; } = string.Empty;
+    /// <summary>Either "transform" (request/response hooks) or "provider" (Add Provider presets).</summary>
+    public string Kind { get; set; } = PluginKinds.Transform;
     public string Publisher { get; set; } = string.Empty;
     public string Homepage { get; set; } = string.Empty;
     public List<string> Hooks { get; set; } = new();
@@ -148,6 +160,7 @@ public sealed class PluginManifest
         Description = Description,
         ApiVersion = ApiVersion,
         Component = Component,
+        Kind = Kind,
         Publisher = Publisher,
         Homepage = Homepage,
         Hooks = Hooks?.ToList() ?? new List<string>(),
@@ -202,6 +215,7 @@ public sealed class PluginStateDocument
     public int SchemaVersion { get; set; } = PluginContract.StateSchemaVersion;
     public bool BundledPluginSeeded { get; set; }
     public bool HeaderInjectionPluginSeeded { get; set; }
+    public bool ProviderPluginSeeded { get; set; }
     public List<InstalledPlugin> Plugins { get; set; } = new();
 
     public PluginStateDocument Clone() => new()
@@ -209,6 +223,7 @@ public sealed class PluginStateDocument
         SchemaVersion = SchemaVersion,
         BundledPluginSeeded = BundledPluginSeeded,
         HeaderInjectionPluginSeeded = HeaderInjectionPluginSeeded,
+        ProviderPluginSeeded = ProviderPluginSeeded,
         Plugins = Plugins?.Select(p => p.Clone()).ToList() ?? new List<InstalledPlugin>(),
     };
 }
@@ -240,7 +255,7 @@ public sealed class PluginStatus
     public bool RuntimeReady { get; init; }
     public string? LoadError { get; init; }
     public bool HasPreviousVersion { get; init; }
-    public bool IsBundled => string.Equals(Config.Id, PluginManager.BundledPluginId, StringComparison.OrdinalIgnoreCase);
+    public bool IsBundled => PluginManager.IsBundledPlugin(Config.Id);
     public string Version => Config.Version;
     public string Name => Manifest?.Name ?? Config.Id;
 }

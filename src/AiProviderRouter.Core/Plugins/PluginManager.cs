@@ -16,7 +16,10 @@ public sealed class PluginManager : IDisposable
     public const string BundledPluginDisplayName = "OpenCode Go Visual Studio Adaptor";
     public const string HeaderInjectionPluginId = PluginIds.HeaderInjection;
     public const string HeaderInjectionPluginDisplayName = "Header injection";
+    public const string ProviderPluginId = PluginIds.AnthropicProvider;
+    public const string ProviderPluginDisplayName = "Anthropic provider";
     private static readonly Regex ProviderIdPattern = new("^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    private static readonly Regex HeaderNamePattern = new("^[!#$%&'*+\\-.^_`|~0-9A-Za-z]+$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private readonly object _gate = new();
     private readonly SettingsStore _settings;
@@ -25,12 +28,14 @@ public sealed class PluginManager : IDisposable
     private readonly string _previousRoot;
     private readonly string _bundledDirectory;
     private readonly string _headerInjectionBundledDirectory;
+    private readonly string _providerPluginBundledDirectory;
     private readonly string _statePath;
     private PluginStateDocument _state;
     private Dictionary<string, PluginRuntime> _runtimes = new(StringComparer.OrdinalIgnoreCase);
     private Dictionary<string, string> _loadErrors = new(StringComparer.OrdinalIgnoreCase);
     private string _bundledStartupError = string.Empty;
     private string _headerInjectionStartupError = string.Empty;
+    private string _providerPluginStartupError = string.Empty;
     private bool _initialized;
     private bool _disposed;
 
@@ -38,7 +43,8 @@ public sealed class PluginManager : IDisposable
         SettingsStore settings,
         PluginRuntimeLimits? limits = null,
         string? bundledDirectory = null,
-        string? headerInjectionBundledDirectory = null)
+        string? headerInjectionBundledDirectory = null,
+        string? providerPluginBundledDirectory = null)
     {
         _settings = settings;
         _limits = limits?.Clone() ?? new PluginRuntimeLimits();
@@ -49,10 +55,16 @@ public sealed class PluginManager : IDisposable
         _statePath = Path.Combine(DataDirectory, "plugins.json");
         _bundledDirectory = bundledDirectory ?? Path.Combine(AppContext.BaseDirectory, "plugins", BundledPluginId);
         _headerInjectionBundledDirectory = headerInjectionBundledDirectory ?? Path.Combine(AppContext.BaseDirectory, "plugins", HeaderInjectionPluginId);
+        _providerPluginBundledDirectory = providerPluginBundledDirectory ?? Path.Combine(AppContext.BaseDirectory, "plugins", ProviderPluginId);
         Logs = new PluginLogStore(DataDirectory);
         _state = LoadState();
         Initialize();
     }
+
+    public static bool IsBundledPlugin(string id) =>
+        id.Equals(BundledPluginId, StringComparison.OrdinalIgnoreCase) ||
+        id.Equals(HeaderInjectionPluginId, StringComparison.OrdinalIgnoreCase) ||
+        id.Equals(ProviderPluginId, StringComparison.OrdinalIgnoreCase);
 
     public string DataDirectory { get; }
     public PluginLogStore Logs { get; }
@@ -104,6 +116,28 @@ public sealed class PluginManager : IDisposable
         }
     }
 
+    public bool ProviderPluginInstalled
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _state.Plugins.Any(p => p.Id.Equals(ProviderPluginId, StringComparison.OrdinalIgnoreCase));
+            }
+        }
+    }
+
+    public string ProviderPluginStartupError
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _providerPluginStartupError;
+            }
+        }
+    }
+
     public void Initialize()
     {
         var changed = false;
@@ -117,6 +151,7 @@ public sealed class PluginManager : IDisposable
             _initialized = true;
             changed = SeedOrUpdateBundledLocked();
             changed |= SeedOrUpdateHeaderInjectionLocked();
+            changed |= SeedOrUpdateProviderPluginLocked();
 
             var settings = _settings.Current;
             if ((_state.BundledPluginSeeded && settings.LegacyInjectSessionHeader is not null) ||
@@ -160,6 +195,13 @@ public sealed class PluginManager : IDisposable
             {
                 Logs.Write("info", HeaderInjectionPluginId, string.Empty, string.Empty, "startup",
                     "The bundled Header injection plugin is not installed. Restore it from the Plugins page if provider requests need User-Agent or stream usage defaults.");
+            }
+
+            if (_state.ProviderPluginSeeded &&
+                !_state.Plugins.Any(p => p.Id.Equals(ProviderPluginId, StringComparison.OrdinalIgnoreCase)))
+            {
+                Logs.Write("info", ProviderPluginId, string.Empty, string.Empty, "startup",
+                    "The bundled Anthropic provider plugin is not installed. Restore it from the Plugins page if the Add Provider dialog should offer Anthropic.");
             }
 
             RebuildRuntimesLocked();
@@ -400,6 +442,225 @@ public sealed class PluginManager : IDisposable
                 Changed?.Invoke(this, EventArgs.Empty);
             }
         }
+    }
+
+    public void InstallBundledProviderPlugin()
+    {
+        PluginPackage package;
+        try
+        {
+            package = ReadBundledProviderPackage();
+        }
+        catch (Exception ex)
+        {
+            throw new PluginInstallException(
+                $"The bundled Anthropic provider plugin could not be read from '{_providerPluginBundledDirectory}': {ex.Message}",
+                ex);
+        }
+
+        var changed = false;
+        try
+        {
+            lock (_gate)
+            {
+                ThrowIfDisposed();
+                var existing = FindLocked(ProviderPluginId);
+                if (existing is not null)
+                {
+                    PluginVersion.TryParse(existing.Version, out var existingVersion);
+                    PluginVersion.TryParse(package.Manifest.Version, out var bundledVersion);
+                    if (bundledVersion.CompareTo(existingVersion) <= 0)
+                    {
+                        throw new PluginInstallException($"The bundled {ProviderPluginId} {package.Manifest.Version} is already installed.");
+                    }
+                }
+
+                CommitInstallLocked(package, package.Manifest, existing);
+                _state.ProviderPluginSeeded = true;
+                _providerPluginStartupError = string.Empty;
+                SaveStateLocked();
+                changed = true;
+            }
+        }
+        finally
+        {
+            if (changed)
+            {
+                Changed?.Invoke(this, EventArgs.Empty);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Returns the provider presets contributed by enabled, loaded provider-catalog plugins.
+    /// Invalid, failed or duplicate presets are logged and skipped so the Add Provider dialog remains usable.
+    /// </summary>
+    public async Task<IReadOnlyList<ProviderPreset>> GetProviderPresetsAsync(CancellationToken cancellationToken = default)
+    {
+        var sources = new List<(PluginRuntime Runtime, PluginRuntimeLease Lease)>();
+        lock (_gate)
+        {
+            ThrowIfDisposed();
+            foreach (var entry in _state.Plugins)
+            {
+                if (!entry.Enabled ||
+                    !TryGetPluginKindLocked(entry, out var kind) ||
+                    kind != PluginKinds.Provider ||
+                    !_runtimes.TryGetValue(entry.Id, out var runtime))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    sources.Add((runtime, runtime.AcquireLease()));
+                }
+                catch (ObjectDisposedException)
+                {
+                    // The runtime was retired while taking the snapshot.
+                }
+            }
+        }
+
+        var results = new List<ProviderPreset>();
+        var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenUrls = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var preset in ProviderPresets.All)
+        {
+            seenKeys.Add(preset.Key);
+            seenNames.Add(preset.Name);
+            if (!string.IsNullOrEmpty(preset.BaseUrl))
+            {
+                seenUrls.Add(preset.BaseUrl);
+            }
+        }
+
+        try
+        {
+            foreach (var (runtime, lease) in sources)
+            {
+                _ = lease;
+                try
+                {
+                    var raw = await runtime.InvokeProviderPresetsAsync(cancellationToken).ConfigureAwait(false);
+                    var presets = PluginValueCodec.ReadProviderPresets(raw, runtime.Limits);
+                    foreach (var candidate in presets)
+                    {
+                        var preset = ValidateProviderPreset(candidate);
+                        if (!seenKeys.Add(preset.Key) || !seenNames.Add(preset.Name) || !seenUrls.Add(preset.BaseUrl))
+                        {
+                            Logs.Write("warn", runtime.Id, runtime.Version, string.Empty, "provider-presets",
+                                $"Ignored duplicate provider preset '{preset.Key}' ({preset.Name}, {preset.BaseUrl}).");
+                            continue;
+                        }
+
+                        results.Add(preset);
+                    }
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
+                {
+                    Logs.Write("error", runtime.Id, runtime.Version, string.Empty, "provider-presets",
+                        $"Could not read provider presets: {ex.Message}");
+                }
+            }
+        }
+        finally
+        {
+            foreach (var (_, lease) in sources)
+            {
+                lease.Dispose();
+            }
+        }
+
+        return results;
+    }
+
+    private static ProviderPreset ValidateProviderPreset(ProviderPreset raw)
+    {
+        var key = (raw.Key ?? string.Empty).Trim().ToLowerInvariant();
+        if (!ProviderIdPattern.IsMatch(key))
+        {
+            throw new FormatException($"Provider preset key '{raw.Key}' is invalid; use lowercase letters, digits or dashes.");
+        }
+
+        var name = (raw.Name ?? string.Empty).Trim();
+        if (name.Length is < 1 or > 100 || name.Any(c => c is '\r' or '\n' or '\0' || char.IsControl(c)))
+        {
+            throw new FormatException($"Provider preset '{key}' needs a single-line name of 1-100 characters.");
+        }
+
+        string baseUrl;
+        try
+        {
+            baseUrl = ProviderUrlHelper.NormalizeBaseUrl(raw.BaseUrl);
+        }
+        catch (FormatException ex)
+        {
+            throw new FormatException($"Provider preset '{key}' has an invalid base URL: {ex.Message}");
+        }
+
+        var description = (raw.Description ?? string.Empty).Trim();
+        if (description.Length is < 1 or > 500 || description.Any(c => c is '\r' or '\n' or '\0' || char.IsControl(c)))
+        {
+            throw new FormatException($"Provider preset '{key}' needs a single-line description of 1-500 characters.");
+        }
+
+        var apiKeyHeader = string.IsNullOrWhiteSpace(raw.ApiKeyHeader) ? "Authorization" : raw.ApiKeyHeader.Trim();
+        if (apiKeyHeader.Length > 128 || !HeaderNamePattern.IsMatch(apiKeyHeader))
+        {
+            throw new FormatException($"Provider preset '{key}' has an invalid API key header name.");
+        }
+
+        var apiKeyPrefix = raw.ApiKeyPrefix ?? string.Empty;
+        if (apiKeyPrefix.Length > 64 || apiKeyPrefix.Any(c => c is '\r' or '\n' or '\0' || char.IsControl(c)))
+        {
+            throw new FormatException($"Provider preset '{key}' has an invalid API key prefix.");
+        }
+
+        var defaultHeaders = raw.DefaultHeaders ?? Array.Empty<ProviderHeader>();
+        if (defaultHeaders.Count > 32)
+        {
+            throw new FormatException($"Provider preset '{key}' declares more than 32 default headers.");
+        }
+
+        var headers = new List<ProviderHeader>(defaultHeaders.Count);
+        foreach (var header in defaultHeaders)
+        {
+            var headerName = (header?.Name ?? string.Empty).Trim();
+            var headerValue = header?.Value ?? string.Empty;
+            if (!HeaderNamePattern.IsMatch(headerName) ||
+                headerName.Equals("Host", StringComparison.OrdinalIgnoreCase) ||
+                headerName.Equals("Content-Length", StringComparison.OrdinalIgnoreCase) ||
+                headerName.Equals("Connection", StringComparison.OrdinalIgnoreCase) ||
+                headerName.Equals("Keep-Alive", StringComparison.OrdinalIgnoreCase) ||
+                headerName.Equals("Transfer-Encoding", StringComparison.OrdinalIgnoreCase) ||
+                headerName.Equals("Upgrade", StringComparison.OrdinalIgnoreCase) ||
+                headerName.Equals("TE", StringComparison.OrdinalIgnoreCase) ||
+                headerName.Equals("Trailer", StringComparison.OrdinalIgnoreCase) ||
+                headerName.Equals("Accept-Encoding", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new FormatException($"Provider preset '{key}' declares an invalid or reserved default header '{headerName}'.");
+            }
+
+            if (headerValue.Length > 8192 || headerValue.Any(c => c is '\r' or '\n' or '\0'))
+            {
+                throw new FormatException($"Provider preset '{key}' default header '{headerName}' has an invalid value.");
+            }
+
+            headers.Add(new ProviderHeader(headerName, headerValue));
+        }
+
+        return new ProviderPreset(key, name, baseUrl, description)
+        {
+            ApiKeyHeader = apiKeyHeader,
+            ApiKeyPrefix = apiKeyPrefix,
+            DefaultHeaders = headers,
+        };
     }
 
     public void SetSettings(string pluginId, IReadOnlyDictionary<string, string> values)
@@ -690,6 +951,13 @@ public sealed class PluginManager : IDisposable
                         continue;
                     }
 
+                    // Provider-catalog plugins describe Add Provider presets; they are not part of
+                    // the data-plane request transform pipeline.
+                    if (TryGetPluginKindLocked(entry, out var kind) && kind == PluginKinds.Provider)
+                    {
+                        continue;
+                    }
+
                     if (!_runtimes.TryGetValue(entry.Id, out var runtime))
                     {
                         var detail = _loadErrors.TryGetValue(entry.Id, out var error) ? error : "runtime is not ready";
@@ -719,8 +987,29 @@ public sealed class PluginManager : IDisposable
     {
         lock (_gate)
         {
-            return _state.Plugins.Any(p => p.Enabled && p.AppliesTo(providerId));
+            return _state.Plugins.Any(entry =>
+                entry.Enabled &&
+                entry.AppliesTo(providerId) &&
+                (!TryGetPluginKindLocked(entry, out var kind) || kind != PluginKinds.Provider));
         }
+    }
+
+    private bool TryGetPluginKindLocked(InstalledPlugin entry, out string kind)
+    {
+        if (_runtimes.TryGetValue(entry.Id, out var runtime))
+        {
+            kind = runtime.Manifest.Kind;
+            return true;
+        }
+
+        if (TryReadInstalledManifestLocked(entry, out var manifest, out _) && manifest is not null)
+        {
+            kind = manifest.Kind;
+            return true;
+        }
+
+        kind = PluginKinds.Transform;
+        return false;
     }
 
     public void ClearLogs() => Logs.Clear();
@@ -956,6 +1245,97 @@ public sealed class PluginManager : IDisposable
             {
                 _headerInjectionStartupError = $"The bundled Header injection plugin update could not be applied: {ex.Message}";
                 Logs.Write("error", HeaderInjectionPluginId, string.Empty, string.Empty, "update", _headerInjectionStartupError);
+                changed = true;
+            }
+        }
+
+        return changed;
+    }
+
+    private PluginPackage ReadBundledProviderPackage()
+    {
+        var package = PluginPackageReader.ReadFromDirectory(_providerPluginBundledDirectory, "bundled");
+        if (!package.Manifest.Id.Equals(ProviderPluginId, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new PluginPackageException(
+                $"Bundled package id '{package.Manifest.Id}' does not match '{ProviderPluginId}'.");
+        }
+
+        if (package.Manifest.Kind != PluginKinds.Provider)
+        {
+            throw new PluginPackageException(
+                $"Bundled package '{ProviderPluginId}' must declare kind \"{PluginKinds.Provider}\".");
+        }
+
+        return package;
+    }
+
+    private bool SeedOrUpdateProviderPluginLocked()
+    {
+        var changed = false;
+        var exists = FindLocked(ProviderPluginId) is not null;
+
+        if (!_state.ProviderPluginSeeded)
+        {
+            try
+            {
+                var package = ReadBundledProviderPackage();
+                var seededEntry = new InstalledPlugin
+                {
+                    Id = package.Manifest.Id,
+                    Version = package.Manifest.Version,
+                    Enabled = true,
+                    AllProviders = true,
+                    ProviderIds = new List<string>(),
+                    ApprovedPermissions = new List<string>(),
+                    Settings = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
+                    SourceKind = "bundled",
+                    SourceLocation = _providerPluginBundledDirectory,
+                    ComponentSha256 = package.ComponentSha256,
+                    InstalledAtUtc = DateTimeOffset.UtcNow,
+                    UpdatedAtUtc = DateTimeOffset.UtcNow,
+                };
+
+                ValidateRuntimeLocked(package.Manifest, package);
+                CommitInstallFilesLocked(package, seededEntry, existing: null);
+                _state.Plugins.Add(seededEntry);
+                _state.ProviderPluginSeeded = true;
+                _providerPluginStartupError = string.Empty;
+                Logs.Write("info", package.Manifest.Id, package.Manifest.Version, string.Empty, "install",
+                    $"Installed bundled plugin '{package.Manifest.Name}'.");
+                SaveStateLocked();
+                changed = true;
+            }
+            catch (Exception ex)
+            {
+                _providerPluginStartupError =
+                    $"Bundled plugin '{ProviderPluginId}' could not be installed from '{_providerPluginBundledDirectory}': {ex.Message}";
+                Logs.Write("error", ProviderPluginId, string.Empty, string.Empty, "install", _providerPluginStartupError);
+                changed = true;
+            }
+        }
+        else if (exists)
+        {
+            try
+            {
+                var entry = FindLocked(ProviderPluginId)!;
+                var package = ReadBundledProviderPackage();
+                PluginVersion.TryParse(entry.Version, out var installedVersion);
+                PluginVersion.TryParse(package.Manifest.Version, out var bundledVersion);
+                if (bundledVersion.CompareTo(installedVersion) > 0)
+                {
+                    CommitInstallLocked(package, package.Manifest, entry, preserveEnabledState: true);
+                    changed = true;
+                }
+                else if (bundledVersion.CompareTo(installedVersion) == 0)
+                {
+                    changed |= RefreshBundledDisplayMetadataLocked(entry, package);
+                }
+            }
+            catch (Exception ex)
+            {
+                _providerPluginStartupError = $"The bundled Anthropic provider plugin update could not be applied: {ex.Message}";
+                Logs.Write("error", ProviderPluginId, string.Empty, string.Empty, "update", _providerPluginStartupError);
                 changed = true;
             }
         }

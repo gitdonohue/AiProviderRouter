@@ -71,6 +71,7 @@ static void BuildAll(bool skipToolCheck)
     (string Name, string Directory, string CoreName, string OutputName)[] rustPlugins =
     [
         ("opencode-go-session", "plugins/opencode-go-session", "opencode_go_session.wasm", "opencode-go-session.wasm"),
+        ("anthropic-provider", "plugins/anthropic-provider", "anthropic_provider.wasm", "anthropic-provider.wasm"),
         ("test-transform", "tests/fixtures/plugins/test-transform", "aipr_test_transform.wasm", "test-transform.wasm"),
     ];
 

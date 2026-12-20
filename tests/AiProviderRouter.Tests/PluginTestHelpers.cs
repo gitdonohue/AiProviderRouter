@@ -13,6 +13,28 @@ internal static class FixturePackages
     public static string BundledHeaderInjectionDirectory =>
         Path.Combine(AppContext.BaseDirectory, "plugins", PluginManager.HeaderInjectionPluginId);
 
+    public static string BundledAnthropicProviderDirectory =>
+        Path.Combine(AppContext.BaseDirectory, "plugins", PluginManager.ProviderPluginId);
+
+    public static PluginPackage AnthropicProvider(string version = "0.1.0")
+    {
+        var directory = BundledAnthropicProviderDirectory;
+        var manifest = JsonSerializer.Deserialize<PluginManifest>(
+            File.ReadAllText(Path.Combine(directory, "plugin.json")),
+            JsonDefaults.Indented)!;
+        manifest.Version = version;
+        manifest = PluginPackageReader.ValidateManifest(manifest);
+        var bytes = File.ReadAllBytes(Path.Combine(directory, manifest.Component));
+        return new PluginPackage
+        {
+            Manifest = manifest,
+            ComponentBytes = bytes,
+            ComponentSha256 = PluginPackageReader.Sha256Hex(bytes),
+            SourceKind = "bundled",
+            SourceLocation = directory,
+        };
+    }
+
     public static PluginPackage HeaderInjection(string version = "0.1.0")
     {
         var directory = BundledHeaderInjectionDirectory;
@@ -90,17 +112,23 @@ internal static class FixturePackages
 
 internal sealed class PluginTestHost : IDisposable
 {
-    public PluginTestHost(PluginRuntimeLimits? limits = null, string? bundledDirectory = null, bool seedHeaderInjection = false)
+    public PluginTestHost(
+        PluginRuntimeLimits? limits = null,
+        string? bundledDirectory = null,
+        bool seedHeaderInjection = false,
+        bool seedProviderPlugin = false)
     {
         Temp = new TempDirectory();
         Settings = new SettingsStore(Temp.Path);
-        if (!seedHeaderInjection)
+        if (!seedHeaderInjection || !seedProviderPlugin)
         {
-            // Mark the bundled Header injection plugin as "already seeded" with no installed entry
-            // so isolated runtime/pipeline tests do not compile the C# WASM component on every host.
+            // Mark bundled plugins not under test as "already seeded" with no installed entry so
+            // isolated runtime/pipeline tests do not compile them on every host.
+            var headerSeeded = seedHeaderInjection ? "false" : "true";
+            var providerSeeded = seedProviderPlugin ? "false" : "true";
             File.WriteAllText(
                 Path.Combine(Temp.Path, "plugins.json"),
-                """{"schemaVersion":1,"bundledPluginSeeded":false,"headerInjectionPluginSeeded":true,"plugins":[]}""");
+                $"{{\"schemaVersion\":1,\"bundledPluginSeeded\":false,\"headerInjectionPluginSeeded\":{headerSeeded},\"providerPluginSeeded\":{providerSeeded},\"plugins\":[]}}");
         }
 
         Plugins = new PluginManager(Settings, limits, bundledDirectory);

@@ -33,6 +33,7 @@ public sealed class PluginRuntime : IDisposable
     private const string HostInterfaceName = "aiproviderrouter:plugins/host@0.1.0";
     private const string ConfigInterfaceName = "aiproviderrouter:plugins/config@0.1.0";
     private const string TransformInterfaceName = "aiproviderrouter:plugins/transform@0.1.0";
+    private const string ProviderInterfaceName = "aiproviderrouter:plugins/provider@0.1.0";
 
     private readonly PluginRuntimeLimits _limits;
     private readonly PluginLogStore _logs;
@@ -42,8 +43,9 @@ public sealed class PluginRuntime : IDisposable
     private readonly Store _store;
     private readonly ComponentLinker _linker;
     private readonly ComponentInstance _instance;
-    private readonly ComponentFunction _transform;
-    private readonly ComponentFunction _flush;
+    private readonly ComponentFunction? _transform;
+    private readonly ComponentFunction? _flush;
+    private readonly ComponentFunction? _providerPresets;
     private readonly SemaphoreSlim _callGate = new(1, 1);
     private readonly object _lifecycleGate = new();
     private readonly Timer _epochTimer;
@@ -123,19 +125,31 @@ public sealed class PluginRuntime : IDisposable
             }
 
             _instance = _linker.Instantiate(_store, _component);
-            _transform = _instance.GetFunction(TransformInterfaceName, "transform")
-                ?? throw new PluginPackageException($"Component does not export '{TransformInterfaceName}' function 'transform'.");
-            _flush = _instance.GetFunction(TransformInterfaceName, "flush")
-                ?? throw new PluginPackageException($"Component does not export '{TransformInterfaceName}' function 'flush'.");
-
-            if (_transform.ParameterCount != 2 || !_transform.HasResult)
+            if (Manifest.Kind == PluginKinds.Provider)
             {
-                throw new PluginPackageException("Component export 'transform' does not match the 0.1.0 WIT contract.");
+                _providerPresets = _instance.GetFunction(ProviderInterfaceName, "presets")
+                    ?? throw new PluginPackageException($"Component does not export '{ProviderInterfaceName}' function 'presets'.");
+                if (_providerPresets.ParameterCount != 0 || !_providerPresets.HasResult)
+                {
+                    throw new PluginPackageException("Component export 'presets' does not match the 0.1.0 provider-plugin WIT contract.");
+                }
             }
-
-            if (_flush.ParameterCount != 1 || !_flush.HasResult)
+            else
             {
-                throw new PluginPackageException("Component export 'flush' does not match the 0.1.0 WIT contract.");
+                _transform = _instance.GetFunction(TransformInterfaceName, "transform")
+                    ?? throw new PluginPackageException($"Component does not export '{TransformInterfaceName}' function 'transform'.");
+                _flush = _instance.GetFunction(TransformInterfaceName, "flush")
+                    ?? throw new PluginPackageException($"Component does not export '{TransformInterfaceName}' function 'flush'.");
+
+                if (_transform.ParameterCount != 2 || !_transform.HasResult)
+                {
+                    throw new PluginPackageException("Component export 'transform' does not match the 0.1.0 WIT contract.");
+                }
+
+                if (_flush.ParameterCount != 1 || !_flush.HasResult)
+                {
+                    throw new PluginPackageException("Component export 'flush' does not match the 0.1.0 WIT contract.");
+                }
             }
 
             _epochTimer = new Timer(_ => TickEpoch(), null, 20, 20);
@@ -165,13 +179,35 @@ public sealed class PluginRuntime : IDisposable
             cancellationToken.ThrowIfCancellationRequested();
         }
 
-        return await InvokeAsync(_transform, context, message, includeMessage: true, cancellationToken).ConfigureAwait(false);
+        var transform = _transform ?? throw new PluginExecutionException(
+            $"Plugin '{Name}' ({Version}) is not a transform plugin.", Id, context.Hook);
+        return await InvokeAsync(
+            transform,
+            [PluginValueCodec.BuildRequestContext(context), message],
+            context.Hook,
+            context.RequestId,
+            cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<ComponentValue> InvokeFlushAsync(RequestContext context, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return await InvokeAsync(_flush, context, message: null, includeMessage: false, cancellationToken).ConfigureAwait(false);
+        var flush = _flush ?? throw new PluginExecutionException(
+            $"Plugin '{Name}' ({Version}) is not a transform plugin.", Id, context.Hook);
+        return await InvokeAsync(
+            flush,
+            [PluginValueCodec.BuildRequestContext(context)],
+            context.Hook,
+            context.RequestId,
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<ComponentValue> InvokeProviderPresetsAsync(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var presets = _providerPresets ?? throw new PluginExecutionException(
+            $"Plugin '{Name}' ({Version}) is not a provider-catalog plugin.", Id, "provider-presets");
+        return await InvokeAsync(presets, [], "provider-presets", string.Empty, cancellationToken).ConfigureAwait(false);
     }
 
     public PluginRuntimeLease AcquireLease()
@@ -252,9 +288,9 @@ public sealed class PluginRuntime : IDisposable
 
     private async Task<ComponentValue> InvokeAsync(
         ComponentFunction function,
-        RequestContext context,
-        ComponentValue? message,
-        bool includeMessage,
+        ComponentValue[] arguments,
+        string hook,
+        string requestId,
         CancellationToken cancellationToken)
     {
         await _callGate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -267,22 +303,18 @@ public sealed class PluginRuntime : IDisposable
                 throw new PluginExecutionException(
                     $"Plugin '{Name}' ({Version}) is unavailable until it is reloaded or the app restarts: {fault}",
                     Id,
-                    context.Hook);
+                    hook);
             }
 
-            var arguments = includeMessage
-                ? new[] { PluginValueCodec.BuildRequestContext(context), message! }
-                : new[] { PluginValueCodec.BuildRequestContext(context) };
-
-            _activeRequestId = context.RequestId;
-            _activeHook = context.Hook;
+            _activeRequestId = requestId;
+            _activeHook = hook;
             Interlocked.Exchange(ref _activeDeadlineTicks, Environment.TickCount64 + Math.Max(1, _limits.HookTimeoutMs));
             try
             {
                 _store.Fuel = (ulong)Math.Max(1, _limits.FuelPerHook);
                 var result = await Task.Run(
                     () => function.Call(arguments)
-                        ?? throw new PluginExecutionException($"Plugin '{Name}' returned no result for '{context.Hook}'.", Id, context.Hook),
+                        ?? throw new PluginExecutionException($"Plugin '{Name}' returned no result for '{hook}'.", Id, hook),
                     CancellationToken.None).ConfigureAwait(false);
                 return result;
             }
@@ -292,15 +324,15 @@ public sealed class PluginRuntime : IDisposable
             }
             catch (WasmtimeException ex)
             {
-                var reason = ExplainFailure(ex, context.Hook);
+                var reason = ExplainFailure(ex, hook);
                 Quarantine(reason);
-                throw new PluginExecutionException(reason, Id, context.Hook, ex);
+                throw new PluginExecutionException(reason, Id, hook, ex);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
             {
-                var reason = $"Plugin '{Name}' ({Version}) failed in {context.Hook}: {ex.Message}";
+                var reason = $"Plugin '{Name}' ({Version}) failed in {hook}: {ex.Message}";
                 Quarantine(reason);
-                throw new PluginExecutionException(reason, Id, context.Hook, ex);
+                throw new PluginExecutionException(reason, Id, hook, ex);
             }
             finally
             {

@@ -149,6 +149,33 @@ public class SettingsAndProtectionTests
     }
 
     [Fact]
+    public void Provider_custom_auth_and_default_headers_are_normalized_and_validated()
+    {
+        var settings = RouterSettings.CreateDefault();
+        var provider = settings.Providers[0];
+        provider.ApiKeyHeader = " x-api-key ";
+        provider.ApiKeyPrefix = string.Empty;
+        provider.DefaultHeaders.Add(new ProviderHeader(" anthropic-version ", "2023-06-01"));
+
+        var prepared = SettingsStore.PrepareForSave(settings);
+        Assert.Equal("x-api-key", prepared.Providers[0].ApiKeyHeader);
+        Assert.Equal(string.Empty, prepared.Providers[0].ApiKeyPrefix);
+        Assert.Equal(new ProviderHeader("anthropic-version", "2023-06-01"), Assert.Single(prepared.Providers[0].DefaultHeaders));
+
+        settings = RouterSettings.CreateDefault();
+        settings.Providers[0].ApiKeyHeader = "bad header";
+        Assert.Throws<ArgumentException>(() => SettingsStore.PrepareForSave(settings));
+
+        settings = RouterSettings.CreateDefault();
+        settings.Providers[0].DefaultHeaders.Add(new ProviderHeader("X-Test", "line1\r\nline2"));
+        Assert.Throws<ArgumentException>(() => SettingsStore.PrepareForSave(settings));
+
+        settings = RouterSettings.CreateDefault();
+        settings.Providers[0].DefaultHeaders.Add(new ProviderHeader("Host", "evil.example"));
+        Assert.Throws<ArgumentException>(() => SettingsStore.PrepareForSave(settings));
+    }
+
+    [Fact]
     public void Corrupt_settings_are_backed_up_and_defaults_restored()
     {
         using var temp = new TempDirectory();

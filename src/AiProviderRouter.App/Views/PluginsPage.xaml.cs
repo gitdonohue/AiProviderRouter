@@ -60,12 +60,20 @@ public sealed partial class PluginsPage : Page
                 ? headerStartupError
                 : "Outgoing provider calls will not receive the configured User-Agent override or stream usage option until this plugin is installed and enabled.";
 
+            var providerStartupError = Services.Plugins.ProviderPluginStartupError;
+            var missingProvider = !Services.Plugins.ProviderPluginInstalled;
+            ProviderPluginWarning.IsOpen = missingProvider;
+            ProviderPluginWarning.Message = missingProvider && !string.IsNullOrEmpty(providerStartupError)
+                ? providerStartupError
+                : "The Add Provider dialog will not offer Anthropic until this plugin is installed and enabled.";
+
             ErrorInfoBar.IsOpen =
                 (!string.IsNullOrEmpty(startupError) && !missingBundled) ||
-                (!string.IsNullOrEmpty(headerStartupError) && !missingHeader);
+                (!string.IsNullOrEmpty(headerStartupError) && !missingHeader) ||
+                (!string.IsNullOrEmpty(providerStartupError) && !missingProvider);
             ErrorInfoBar.Message = string.Join(
                 Environment.NewLine,
-                new[] { startupError, headerStartupError }.Where(message => !string.IsNullOrEmpty(message)));
+                new[] { startupError, headerStartupError, providerStartupError }.Where(message => !string.IsNullOrEmpty(message)));
 
             PluginList.Children.Clear();
             var statuses = Services.Plugins.GetStatuses();
@@ -98,7 +106,7 @@ public sealed partial class PluginsPage : Page
         });
         panel.Children.Add(new TextBlock
         {
-            Text = "Install a .zip/.aiprplugin package or a .wasm component with a sidecar plugin.json. The bundled OpenCode Go Visual Studio Adaptor plugin can be restored with the button above.",
+            Text = "Install a .zip/.aiprplugin package or a .wasm component with a sidecar plugin.json. Bundled transform and provider-catalog plugins can be restored with the buttons above.",
             FontSize = 13,
             Foreground = ThemeHelper.GetBrush("SecondaryTextBrush"),
             TextWrapping = TextWrapping.Wrap,
@@ -116,6 +124,7 @@ public sealed partial class PluginsPage : Page
     {
         var config = status.Config;
         var manifest = status.Manifest;
+        var isProviderKind = manifest?.Kind == PluginKinds.Provider;
         var card = new Border
         {
             Style = (Style)Application.Current.Resources["CardStyle"],
@@ -162,6 +171,11 @@ public sealed partial class PluginsPage : Page
         if (status.IsBundled)
         {
             titleRow.Children.Add(MakePill("BUNDLED", "AccentBrush", "AccentSoftBrush"));
+        }
+
+        if (isProviderKind)
+        {
+            titleRow.Children.Add(MakePill("PROVIDER", "VioletBrush", "VioletSoftBrush"));
         }
 
         if (status.LoadError is not null)
@@ -215,22 +229,35 @@ public sealed partial class PluginsPage : Page
             });
         }
 
-        var hooks = manifest?.Hooks ?? new List<string>();
-        info.Children.Add(new TextBlock
+        if (isProviderKind)
         {
-            Text = "Hooks: " + (hooks.Count == 0 ? "—" : string.Join(", ", hooks)),
-            FontSize = 12,
-            Foreground = ThemeHelper.GetBrush("SecondaryTextBrush"),
-            TextWrapping = TextWrapping.Wrap,
-        });
+            info.Children.Add(new TextBlock
+            {
+                Text = "Contributes provider presets to the Add Provider dialog.",
+                FontSize = 12,
+                Foreground = ThemeHelper.GetBrush("SecondaryTextBrush"),
+                TextWrapping = TextWrapping.Wrap,
+            });
+        }
+        else
+        {
+            var hooks = manifest?.Hooks ?? new List<string>();
+            info.Children.Add(new TextBlock
+            {
+                Text = "Hooks: " + (hooks.Count == 0 ? "—" : string.Join(", ", hooks)),
+                FontSize = 12,
+                Foreground = ThemeHelper.GetBrush("SecondaryTextBrush"),
+                TextWrapping = TextWrapping.Wrap,
+            });
 
-        info.Children.Add(new TextBlock
-        {
-            Text = "Providers: " + ProviderFilterLabel(config),
-            FontSize = 12,
-            Foreground = ThemeHelper.GetBrush("SecondaryTextBrush"),
-            TextWrapping = TextWrapping.Wrap,
-        });
+            info.Children.Add(new TextBlock
+            {
+                Text = "Providers: " + ProviderFilterLabel(config),
+                FontSize = 12,
+                Foreground = ThemeHelper.GetBrush("SecondaryTextBrush"),
+                TextWrapping = TextWrapping.Wrap,
+            });
+        }
 
         var permissions = manifest?.Permissions ?? config.ApprovedPermissions;
         var sensitive = permissions.Contains(PluginPermissions.SensitiveHeaders, StringComparer.Ordinal);
@@ -302,9 +329,12 @@ public sealed partial class PluginsPage : Page
             buttonRow.Children.Add(settingsButton);
         }
 
-        var providersButton = MakeSmallButton("\uE716", "Providers", "Configure providers", config.Id);
-        providersButton.Click += ProvidersButton_Click;
-        buttonRow.Children.Add(providersButton);
+        if (!isProviderKind)
+        {
+            var providersButton = MakeSmallButton("\uE716", "Providers", "Configure providers", config.Id);
+            providersButton.Click += ProvidersButton_Click;
+            buttonRow.Children.Add(providersButton);
+        }
 
         if (index > 0)
         {
@@ -682,6 +712,20 @@ public sealed partial class PluginsPage : Page
         catch (Exception ex)
         {
             await ShowErrorAsync("Could not install bundled Header injection plugin", ex.Message);
+        }
+    }
+
+    private async void InstallBundledProvider_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            await Task.Run(Services.Plugins.InstallBundledProviderPlugin);
+            Render();
+            App.Current.MainWindow?.ShowToast("Bundled Anthropic provider plugin installed");
+        }
+        catch (Exception ex)
+        {
+            await ShowErrorAsync("Could not install bundled Anthropic provider plugin", ex.Message);
         }
     }
 

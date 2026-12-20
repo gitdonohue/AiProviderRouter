@@ -55,6 +55,18 @@
                 </InfoBar.ActionButton>
             </InfoBar>
 
+            <InfoBar
+                x:Name="ProviderPluginWarning"
+                Title="Bundled Anthropic provider plugin is not installed"
+                Message="The Add Provider dialog will not offer Anthropic until this plugin is installed and enabled."
+                Severity="Warning"
+                IsClosable="False"
+                IsOpen="False">
+                <InfoBar.ActionButton>
+                    <Button Content="Install bundled" Click="InstallBundledProvider_Click" CornerRadius="8" />
+                </InfoBar.ActionButton>
+            </InfoBar>
+
             <InfoBar x:Name="ErrorInfoBar" Severity="Error" IsClosable="True" IsOpen="False" />
 
             <StackPanel x:Name="PluginList" Spacing="12" />
@@ -71,7 +83,7 @@
                     <StackPanel Grid.Column="1" Spacing="4">
                         <TextBlock Text="Fail-closed, ordered transformations" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource PrimaryTextBrush}" />
                         <TextBlock
-                            Text="Outgoing hooks run top to bottom; incoming response hooks run in reverse order. A plugin that traps, times out or returns invalid output fails the request locally instead of being silently skipped. Local packages are stored under the data folder; installed plugin state lives in plugins.json."
+                            Text="Transform plugins are fail-closed and ordered: outgoing hooks run top to bottom and incoming response hooks run in reverse order. A transforming plugin that traps, times out or returns invalid output fails the request locally instead of being silently skipped. Provider-catalog plugins (kind provider) contribute Add Provider presets and never run in the request pipeline. Installed plugin state lives in plugins.json."
                             Style="{StaticResource SectionSubtitleStyle}" />
                     </StackPanel>
                 </Grid>

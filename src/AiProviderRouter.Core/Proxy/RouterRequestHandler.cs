@@ -121,7 +121,7 @@ public sealed class RouterRequestHandler
 
         try
         {
-            string? overrideBearer = null;
+            string? overrideKey = null;
             if (provider.UseStoredApiKey)
             {
                 string apiKey;
@@ -146,7 +146,7 @@ public sealed class RouterRequestHandler
                 }
 
                 // Applied after plugins run so router-stored credentials are never exposed to them.
-                overrideBearer = "Bearer " + apiKey.Trim();
+                overrideKey = apiKey.Trim();
             }
 
             pipeline = _plugins.AcquirePipeline(provider.Id);
@@ -188,11 +188,10 @@ public sealed class RouterRequestHandler
                 record.Streamed = IsStreamRequested(finalDocument);
             }
 
-            if (overrideBearer is not null)
+            if (overrideKey is not null)
             {
-                outgoingMessage.Headers.RemoveAll(h =>
-                    h.Name.Equals("Authorization", StringComparison.OrdinalIgnoreCase) ||
-                    h.Name.Equals("x-api-key", StringComparison.OrdinalIgnoreCase));
+                outgoingMessage.Headers.RemoveAll(header =>
+                    IsCredentialHeader(header.Name, provider));
             }
 
             using var upstreamRequest = BuildUpstreamRequest(
@@ -201,7 +200,8 @@ public sealed class RouterRequestHandler
                 outgoingMessage.Headers,
                 outgoingBody,
                 attachContent,
-                overrideBearer);
+                overrideKey,
+                provider);
 
             using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
 
@@ -474,9 +474,7 @@ public sealed class RouterRequestHandler
                 continue;
             }
 
-            if (provider.UseStoredApiKey &&
-                (name.Equals("Authorization", StringComparison.OrdinalIgnoreCase) ||
-                 name.Equals("x-api-key", StringComparison.OrdinalIgnoreCase)))
+            if (provider.UseStoredApiKey && IsCredentialHeader(name, provider))
             {
                 continue;
             }
@@ -490,8 +488,24 @@ public sealed class RouterRequestHandler
             }
         }
 
+        foreach (var defaultHeader in provider.DefaultHeaders ?? new List<ProviderHeader>())
+        {
+            if (string.IsNullOrWhiteSpace(defaultHeader.Name) || RequestHopByHop.Contains(defaultHeader.Name))
+            {
+                continue;
+            }
+
+            headers.RemoveAll(header => header.Name.Equals(defaultHeader.Name, StringComparison.OrdinalIgnoreCase));
+            headers.Add(new PluginHeader(defaultHeader.Name, defaultHeader.Value ?? string.Empty));
+        }
+
         return headers;
     }
+
+    private static bool IsCredentialHeader(string name, ProviderProfile provider) =>
+        name.Equals("Authorization", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("x-api-key", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals(provider.ApiKeyHeader, StringComparison.OrdinalIgnoreCase);
 
     private static HttpRequestMessage BuildUpstreamRequest(
         string method,
@@ -499,7 +513,8 @@ public sealed class RouterRequestHandler
         List<PluginHeader> headers,
         byte[] outgoingBody,
         bool attachContent,
-        string? overrideBearer)
+        string? overrideKey,
+        ProviderProfile provider)
     {
         var upstreamRequest = new HttpRequestMessage(new HttpMethod(method), targetUri);
         HttpContent? content = null;
@@ -518,9 +533,7 @@ public sealed class RouterRequestHandler
                 continue;
             }
 
-            if (overrideBearer is not null &&
-                (name.Equals("Authorization", StringComparison.OrdinalIgnoreCase) ||
-                 name.Equals("x-api-key", StringComparison.OrdinalIgnoreCase)))
+            if (overrideKey is not null && IsCredentialHeader(name, provider))
             {
                 continue;
             }
@@ -537,9 +550,13 @@ public sealed class RouterRequestHandler
             }
         }
 
-        if (overrideBearer is not null)
+        if (overrideKey is not null)
         {
-            upstreamRequest.Headers.TryAddWithoutValidation("Authorization", overrideBearer);
+            var headerValue = (provider.ApiKeyPrefix ?? string.Empty) + overrideKey;
+            if (!upstreamRequest.Headers.TryAddWithoutValidation(provider.ApiKeyHeader, headerValue))
+            {
+                content?.Headers.TryAddWithoutValidation(provider.ApiKeyHeader, headerValue);
+            }
         }
 
         return upstreamRequest;

@@ -40,7 +40,7 @@ public class PluginManagerTests
     }
 
     [Fact]
-    public void Fresh_install_seeds_both_bundled_plugins()
+    public async Task Fresh_install_seeds_all_bundled_plugins()
     {
         using var temp = new TempDirectory();
         var settings = new SettingsStore(temp.Path);
@@ -48,11 +48,15 @@ public class PluginManagerTests
 
         Assert.Empty(manager.BundledStartupError);
         Assert.Empty(manager.HeaderInjectionStartupError);
+        Assert.Empty(manager.ProviderPluginStartupError);
         Assert.True(manager.BundledPluginInstalled);
         Assert.True(manager.HeaderInjectionPluginInstalled);
+        Assert.True(manager.ProviderPluginInstalled);
 
         var statuses = manager.GetStatuses();
-        Assert.Equal(new[] { PluginManager.BundledPluginId, PluginManager.HeaderInjectionPluginId }, statuses.Select(s => s.Config.Id));
+        Assert.Equal(
+            new[] { PluginManager.BundledPluginId, PluginManager.HeaderInjectionPluginId, PluginManager.ProviderPluginId },
+            statuses.Select(s => s.Config.Id));
 
         var session = statuses[0];
         Assert.Equal("0.1.0", session.Config.Version);
@@ -74,9 +78,26 @@ public class PluginManagerTests
         Assert.Equal(RouterSettings.DefaultUserAgent, header.Config.Settings[HeaderInjectionSettingKeys.UserAgent]);
         Assert.Equal("true", header.Config.Settings[HeaderInjectionSettingKeys.InjectStreamUsage]);
 
+        var providerPlugin = statuses[2];
+        Assert.Equal("0.1.0", providerPlugin.Config.Version);
+        Assert.True(providerPlugin.Config.Enabled);
+        Assert.True(providerPlugin.RuntimeReady);
+        Assert.Null(providerPlugin.LoadError);
+        Assert.Equal(PluginKinds.Provider, providerPlugin.Manifest?.Kind);
+        Assert.Equal(PluginManager.ProviderPluginDisplayName, providerPlugin.Name);
+
         Assert.True(File.Exists(Path.Combine(temp.Path, "plugins.json")));
         Assert.True(HasPipeline(manager, "opencode-go"));
         Assert.Equal(new[] { "Header injection 0.1.0" }, PipelineNames(manager, "other-provider"));
+
+        var pluginPresets = await manager.GetProviderPresetsAsync();
+        Assert.Single(pluginPresets);
+        Assert.Equal("anthropic", pluginPresets[0].Key);
+        Assert.Equal("Anthropic", pluginPresets[0].Name);
+        Assert.Equal("https://api.anthropic.com/v1", pluginPresets[0].BaseUrl);
+        Assert.Equal("x-api-key", pluginPresets[0].ApiKeyHeader);
+        Assert.Equal(string.Empty, pluginPresets[0].ApiKeyPrefix);
+        Assert.Equal(new[] { new ProviderHeader("anthropic-version", "2023-06-01") }, pluginPresets[0].DefaultHeaders);
     }
 
     [Fact]
@@ -127,7 +148,8 @@ public class PluginManagerTests
         var state = JsonSerializer.Deserialize<PluginStateDocument>(File.ReadAllText(Path.Combine(temp.Path, "plugins.json")), JsonDefaults.Indented)!;
         Assert.True(state.BundledPluginSeeded);
         Assert.True(state.HeaderInjectionPluginSeeded);
-        Assert.Equal(2, state.Plugins.Count);
+        Assert.True(state.ProviderPluginSeeded);
+        Assert.Equal(3, state.Plugins.Count);
         Assert.False(state.Plugins.Single(p => p.Id == PluginManager.BundledPluginId).Enabled);
 
         manager.SetEnabled(PluginManager.BundledPluginId, true);
@@ -261,7 +283,9 @@ public class PluginManagerTests
 
         manager.Uninstall(id);
         Assert.False(manager.BundledPluginInstalled);
-        Assert.Equal(new[] { PluginManager.HeaderInjectionPluginId }, manager.GetStatuses().Select(s => s.Config.Id));
+        Assert.Equal(
+            new[] { PluginManager.HeaderInjectionPluginId, PluginManager.ProviderPluginId },
+            manager.GetStatuses().Select(s => s.Config.Id));
         Assert.False(Directory.Exists(Path.Combine(temp.Path, "plugins", "installed", id)));
         Assert.False(Directory.Exists(Path.Combine(temp.Path, "plugins", "previous", id)));
         Assert.Equal(new[] { "Header injection 0.1.0" }, PipelineNames(manager, "openrouter"));
@@ -335,7 +359,9 @@ public class PluginManagerTests
 
         Assert.False(manager.BundledPluginInstalled);
         Assert.NotEmpty(manager.BundledStartupError);
-        Assert.Equal(new[] { PluginManager.HeaderInjectionPluginId }, manager.GetStatuses().Select(s => s.Config.Id));
+        Assert.Equal(
+            new[] { PluginManager.HeaderInjectionPluginId, PluginManager.ProviderPluginId },
+            manager.GetStatuses().Select(s => s.Config.Id));
         Assert.Throws<PluginInstallException>(() => manager.InstallBundledPlugin());
 
         FixturePackages.ClonePackageDirectory(FixturePackages.Bundled("0.1.0"), bundleDir);
@@ -357,7 +383,9 @@ public class PluginManagerTests
 
         Assert.False(manager.HeaderInjectionPluginInstalled);
         Assert.NotEmpty(manager.HeaderInjectionStartupError);
-        Assert.Equal(new[] { PluginManager.BundledPluginId }, manager.GetStatuses().Select(s => s.Config.Id));
+        Assert.Equal(
+            new[] { PluginManager.BundledPluginId, PluginManager.ProviderPluginId },
+            manager.GetStatuses().Select(s => s.Config.Id));
         var headerInstall = Assert.Throws<PluginInstallException>(() => manager.InstallBundledHeaderPlugin());
         Assert.Contains("could not be read", headerInstall.Message, StringComparison.OrdinalIgnoreCase);
 
@@ -383,7 +411,7 @@ public class PluginManagerTests
             first.SetProviders("plugin-b", allProviders: true, Array.Empty<string>());
             first.Move("plugin-b", -1);
             Assert.Equal(
-                new[] { PluginManager.BundledPluginId, PluginManager.HeaderInjectionPluginId, "plugin-b", "plugin-a" },
+                new[] { PluginManager.BundledPluginId, PluginManager.HeaderInjectionPluginId, PluginManager.ProviderPluginId, "plugin-b", "plugin-a" },
                 first.GetStatuses().Select(s => s.Config.Id));
         }
 
@@ -391,7 +419,7 @@ public class PluginManagerTests
         using var second = new PluginManager(settings2);
         var statuses = second.GetStatuses();
         Assert.Equal(
-            new[] { PluginManager.BundledPluginId, PluginManager.HeaderInjectionPluginId, "plugin-b", "plugin-a" },
+            new[] { PluginManager.BundledPluginId, PluginManager.HeaderInjectionPluginId, PluginManager.ProviderPluginId, "plugin-b", "plugin-a" },
             statuses.Select(s => s.Config.Id));
         var a = statuses.Single(s => s.Config.Id == "plugin-a");
         Assert.False(a.Config.AllProviders);
@@ -405,6 +433,74 @@ public class PluginManagerTests
             new[] { "Header injection 0.1.0", "Test transform plugin-b 0.1.0" },
             PipelineNames(second, "unmatched-provider"));
         Assert.True(a.RuntimeReady && statuses.Single(s => s.Config.Id == "plugin-b").RuntimeReady);
+    }
+
+    [Fact]
+    public async Task Provider_plugin_contributes_anthropic_and_is_excluded_from_data_plane_pipelines()
+    {
+        using var host = new PluginTestHost(seedProviderPlugin: true);
+        Assert.Equal(
+            new[] { PluginManager.BundledPluginId, PluginManager.ProviderPluginId },
+            host.Plugins.GetStatuses().Select(s => s.Config.Id));
+
+        var status = Status(host.Plugins, PluginManager.ProviderPluginId);
+        Assert.Equal(PluginKinds.Provider, status.Manifest?.Kind);
+        Assert.True(status.RuntimeReady);
+        Assert.True(status.IsBundled);
+        Assert.Null(status.LoadError);
+
+        var presets = await host.Plugins.GetProviderPresetsAsync();
+        var anthropic = Assert.Single(presets);
+        Assert.Equal("anthropic", anthropic.Key);
+        Assert.Equal("Anthropic", anthropic.Name);
+        Assert.Equal("https://api.anthropic.com/v1", anthropic.BaseUrl);
+        Assert.Equal("Anthropic Claude Messages API.", anthropic.Description);
+        Assert.Equal("x-api-key", anthropic.ApiKeyHeader);
+        Assert.Equal(string.Empty, anthropic.ApiKeyPrefix);
+        Assert.Equal(new[] { new ProviderHeader("anthropic-version", "2023-06-01") }, anthropic.DefaultHeaders);
+
+        // Provider catalog plugins never join outgoing request transformation pipelines.
+        using (var pipeline = host.Plugins.AcquirePipeline("custom-provider"))
+        {
+            Assert.True(pipeline.IsEmpty);
+        }
+
+        host.Plugins.SetEnabled(PluginManager.ProviderPluginId, false);
+        Assert.Empty(await host.Plugins.GetProviderPresetsAsync());
+
+        host.Plugins.SetEnabled(PluginManager.ProviderPluginId, true);
+        Assert.Single(await host.Plugins.GetProviderPresetsAsync());
+
+        host.Plugins.Uninstall(PluginManager.ProviderPluginId);
+        Assert.False(host.Plugins.ProviderPluginInstalled);
+        Assert.Empty(await host.Plugins.GetProviderPresetsAsync());
+    }
+
+    [Fact]
+    public async Task Missing_bundled_provider_plugin_is_reported_and_can_be_restored_later()
+    {
+        using var temp = new TempDirectory();
+        var providerDir = Path.Combine(temp.Path, "missing-provider");
+        var settings = new SettingsStore(temp.Path);
+        using var manager = new PluginManager(settings, providerPluginBundledDirectory: providerDir);
+
+        Assert.False(manager.ProviderPluginInstalled);
+        Assert.NotEmpty(manager.ProviderPluginStartupError);
+        Assert.Equal(
+            new[] { PluginManager.BundledPluginId, PluginManager.HeaderInjectionPluginId },
+            manager.GetStatuses().Select(s => s.Config.Id));
+        var installError = Assert.Throws<PluginInstallException>(() => manager.InstallBundledProviderPlugin());
+        Assert.Contains("could not be read", installError.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(await manager.GetProviderPresetsAsync());
+
+        FixturePackages.ClonePackageDirectory(FixturePackages.AnthropicProvider("0.1.0"), providerDir);
+        manager.InstallBundledProviderPlugin();
+        Assert.True(manager.ProviderPluginInstalled);
+        Assert.Empty(manager.ProviderPluginStartupError);
+        var status = Status(manager, PluginManager.ProviderPluginId);
+        Assert.True(status.Config.Enabled);
+        Assert.True(status.RuntimeReady);
+        Assert.Equal("anthropic", Assert.Single(await manager.GetProviderPresetsAsync()).Key);
     }
 
     [Fact]
@@ -474,8 +570,10 @@ public class PluginManagerTests
         Assert.Contains(Directory.GetFiles(temp.Path), file => file.Contains("plugins.json.corrupt-"));
         Assert.True(manager.BundledPluginInstalled);
         Assert.True(manager.HeaderInjectionPluginInstalled);
+        Assert.True(manager.ProviderPluginInstalled);
         Assert.True(Status(manager, PluginManager.BundledPluginId).RuntimeReady);
         Assert.True(Status(manager, PluginManager.HeaderInjectionPluginId).RuntimeReady);
+        Assert.True(Status(manager, PluginManager.ProviderPluginId).RuntimeReady);
         Assert.Contains(manager.Logs.GetEntries(level: "error"), entry => entry.Hook == "state");
     }
 }

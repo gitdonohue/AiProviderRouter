@@ -1,4 +1,5 @@
 using System.Text;
+using AiProviderRouter.Core.Models;
 using Wasmtime.Components;
 
 namespace AiProviderRouter.Core.Plugins;
@@ -130,6 +131,57 @@ internal static class PluginValueCodec
         {
             return ("base64", Convert.ToBase64String(bytes));
         }
+    }
+
+    public static IReadOnlyList<ProviderPreset> ReadProviderPresets(ComponentValue value, PluginRuntimeLimits limits)
+    {
+        if (value.Kind != ComponentValueKind.Result)
+        {
+            throw new FormatException($"Expected a WIT result from provider presets, got {value.Kind}.");
+        }
+
+        if (!value.IsOk)
+        {
+            var message = value.Payload is { Kind: ComponentValueKind.String } error
+                ? error.AsString()
+                : "the component returned an error without a message";
+            throw new PluginResultError(string.IsNullOrWhiteSpace(message) ? "Provider plugin returned an error." : message);
+        }
+
+        if (value.Payload is null || value.Payload.Kind != ComponentValueKind.List)
+        {
+            throw new FormatException("Expected a list of provider presets as the ok value.");
+        }
+
+        var items = value.Payload.AsList();
+        if (items.Count > 50)
+        {
+            throw new FormatException($"Provider plugin returned {items.Count} presets; the limit is 50.");
+        }
+
+        var presets = new List<ProviderPreset>(items.Count);
+        foreach (var item in items)
+        {
+            if (item.Kind != ComponentValueKind.Record)
+            {
+                throw new FormatException("Provider preset entries must be records.");
+            }
+
+            var headersValue = RequireField(item, "default-headers");
+            var headers = ReadHeaders(headersValue, Math.Min(limits.MaxHeaderCount, 32), limits.MaxHeaderBytes);
+            presets.Add(new ProviderPreset(
+                RequireString(item, "key"),
+                RequireString(item, "name"),
+                RequireString(item, "base-url"),
+                RequireString(item, "description"))
+            {
+                ApiKeyHeader = RequireString(item, "api-key-header"),
+                ApiKeyPrefix = RequireString(item, "api-key-prefix"),
+                DefaultHeaders = headers.Select(header => new ProviderHeader(header.Name, header.Value)).ToList(),
+            });
+        }
+
+        return presets;
     }
 
     public static byte[] DecodeBody(ComponentValue body, int maxBytes)
@@ -362,6 +414,17 @@ internal static class PluginValueCodec
 
     private static KeyValuePair<string, ComponentValue> Field(string name, ComponentValue value) =>
         new(name, value);
+
+    private static string RequireString(ComponentValue record, string name)
+    {
+        var value = RequireField(record, name);
+        if (value.Kind != ComponentValueKind.String)
+        {
+            throw new FormatException($"Expected field '{name}' to be a string.");
+        }
+
+        return value.AsString();
+    }
 
     private static ComponentValue RequireField(ComponentValue record, string name)
     {

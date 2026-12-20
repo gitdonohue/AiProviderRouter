@@ -2,6 +2,9 @@ using System.Text.Json.Serialization;
 
 namespace AiProviderRouter.Core.Models;
 
+/// <summary>One extra header configured on a provider profile.</summary>
+public sealed record ProviderHeader(string Name, string Value);
+
 /// <summary>One upstream that the local endpoint can route to.</summary>
 public sealed class ProviderProfile
 {
@@ -16,6 +19,15 @@ public sealed class ProviderProfile
     /// <summary>DPAPI-protected API key (base64). Never plaintext.</summary>
     public string ProtectedApiKey { get; set; } = string.Empty;
 
+    /// <summary>Header used to send a router-stored key. Defaults to Authorization.</summary>
+    public string ApiKeyHeader { get; set; } = "Authorization";
+
+    /// <summary>Prefix placed before a router-stored key (for example "Bearer " or empty).</summary>
+    public string ApiKeyPrefix { get; set; } = "Bearer ";
+
+    /// <summary>Additional headers supplied by a provider preset (for example anthropic-version).</summary>
+    public List<ProviderHeader> DefaultHeaders { get; set; } = new();
+
     public ProviderProfile Clone() => new()
     {
         Id = Id,
@@ -24,13 +36,16 @@ public sealed class ProviderProfile
         Description = Description,
         UseStoredApiKey = UseStoredApiKey,
         ProtectedApiKey = ProtectedApiKey,
+        ApiKeyHeader = ApiKeyHeader,
+        ApiKeyPrefix = ApiKeyPrefix,
+        DefaultHeaders = DefaultHeaders?.Select(header => header with { }).ToList() ?? new List<ProviderHeader>(),
     };
 }
 
 /// <summary>All user-configurable router behavior.</summary>
 public sealed class RouterSettings
 {
-    public const int CurrentSchemaVersion = 3;
+    public const int CurrentSchemaVersion = 4;
     public const string OpenCodeGoProviderId = "opencode-go";
     public const string OpenCodeGoBaseUrl = "https://opencode.ai/inference/go/openai/v1";
     public const string DefaultUserAgent = "AiProviderRouter/1.0 (Visual Studio Copilot)";
@@ -111,7 +126,12 @@ public sealed class RouterSettings
     };
 }
 
-public sealed record ProviderPreset(string Key, string Name, string BaseUrl, string Description);
+public sealed record ProviderPreset(string Key, string Name, string BaseUrl, string Description)
+{
+    public string ApiKeyHeader { get; init; } = "Authorization";
+    public string ApiKeyPrefix { get; init; } = "Bearer ";
+    public IReadOnlyList<ProviderHeader> DefaultHeaders { get; init; } = Array.Empty<ProviderHeader>();
+}
 
 /// <summary>Known providers offered when adding a new route.</summary>
 public static class ProviderPresets

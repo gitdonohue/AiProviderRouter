@@ -114,8 +114,37 @@ interface transform {
   flush: func(context: request-context) -> result<outcome, string>;
 }
 
+/// Exported by provider-catalog plugins. Their presets appear in the Add Provider dialog.
+interface provider {
+  use types.{header};
+
+  record provider-preset {
+    /// Stable slug used for provider ids and duplicate detection (for example `anthropic`).
+    key: string,
+    name: string,
+    base-url: string,
+    description: string,
+    /// Header used for router-stored credentials (for example `Authorization` or `x-api-key`).
+    api-key-header: string,
+    /// Prefix placed before a router-stored key in `api-key-header` (for example `Bearer `).
+    api-key-prefix: string,
+    /// Headers added to outgoing requests when this provider preset is selected.
+    default-headers: list<header>,
+  }
+
+  /// Return the provider presets contributed by this plugin.
+  presets: func() -> result<list<provider-preset>, string>;
+}
+
 world plugin {
   import host;
   import config;
   export transform;
+}
+
+/// Provider-catalog plugin world: contributes additional Add Provider presets.
+world provider-plugin {
+  import host;
+  import config;
+  export provider;
 }

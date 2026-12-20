@@ -111,6 +111,59 @@ public sealed class SettingsStore
             {
                 throw new ArgumentException($"{provider.Name}: {ex.Message}", nameof(settings), ex);
             }
+
+            provider.ApiKeyHeader = string.IsNullOrWhiteSpace(provider.ApiKeyHeader)
+                ? "Authorization"
+                : provider.ApiKeyHeader.Trim();
+            if (provider.ApiKeyHeader.Length > 128 || !IsHeaderName(provider.ApiKeyHeader))
+            {
+                throw new ArgumentException($"{provider.Name}: API key header name '{provider.ApiKeyHeader}' is invalid.", nameof(settings));
+            }
+
+            provider.ApiKeyPrefix ??= string.Empty;
+            if (provider.ApiKeyPrefix.Length > 64 || provider.ApiKeyPrefix.Any(c => c is '\r' or '\n' or '\0' || char.IsControl(c)))
+            {
+                throw new ArgumentException($"{provider.Name}: API key prefix must be a single line of at most 64 characters.", nameof(settings));
+            }
+
+            provider.DefaultHeaders ??= new List<ProviderHeader>();
+            if (provider.DefaultHeaders.Count > 32)
+            {
+                throw new ArgumentException($"{provider.Name}: at most 32 default headers are allowed.", nameof(settings));
+            }
+
+            var normalizedHeaders = new List<ProviderHeader>(provider.DefaultHeaders.Count);
+            foreach (var header in provider.DefaultHeaders)
+            {
+                var headerName = (header?.Name ?? string.Empty).Trim();
+                var headerValue = header?.Value ?? string.Empty;
+                if (!IsHeaderName(headerName))
+                {
+                    throw new ArgumentException($"{provider.Name}: default header name '{headerName}' is invalid.", nameof(settings));
+                }
+
+                if (headerName.Equals("Host", StringComparison.OrdinalIgnoreCase) ||
+                    headerName.Equals("Content-Length", StringComparison.OrdinalIgnoreCase) ||
+                    headerName.Equals("Connection", StringComparison.OrdinalIgnoreCase) ||
+                    headerName.Equals("Keep-Alive", StringComparison.OrdinalIgnoreCase) ||
+                    headerName.Equals("Transfer-Encoding", StringComparison.OrdinalIgnoreCase) ||
+                    headerName.Equals("Upgrade", StringComparison.OrdinalIgnoreCase) ||
+                    headerName.Equals("TE", StringComparison.OrdinalIgnoreCase) ||
+                    headerName.Equals("Trailer", StringComparison.OrdinalIgnoreCase) ||
+                    headerName.Equals("Accept-Encoding", StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new ArgumentException($"{provider.Name}: default header '{headerName}' is controlled by the HTTP stack.", nameof(settings));
+                }
+
+                if (headerValue.Length > 8192 || headerValue.Any(c => c is '\r' or '\n' or '\0'))
+                {
+                    throw new ArgumentException($"{provider.Name}: default header '{headerName}' has an invalid value.", nameof(settings));
+                }
+
+                normalizedHeaders.Add(new ProviderHeader(headerName, headerValue));
+            }
+
+            provider.DefaultHeaders = normalizedHeaders;
         }
 
         if (result.Providers.Count == 0)
@@ -130,6 +183,24 @@ public sealed class SettingsStore
         // plugin consumes them during migration.
 
         return result;
+    }
+
+    private static bool IsHeaderName(string name)
+    {
+        if (name.Length == 0)
+        {
+            return false;
+        }
+
+        foreach (var ch in name)
+        {
+            if (!(char.IsAsciiLetterOrDigit(ch) || ch is '!' or '#' or '$' or '%' or '&' or '\'' or '*' or '+' or '-' or '.' or '^' or '_' or '`' or '|' or '~'))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private RouterSettings Load()

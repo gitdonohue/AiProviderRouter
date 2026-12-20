@@ -183,6 +183,42 @@ public class PluginPackageTests
     }
 
     [Fact]
+    public void Provider_kind_manifests_are_validated_separately_from_transform_plugins()
+    {
+        var package = FixturePackages.AnthropicProvider();
+        Assert.Equal(PluginKinds.Provider, package.Manifest.Kind);
+        Assert.Empty(package.Manifest.Hooks);
+        Assert.Empty(package.Manifest.Permissions);
+        Assert.Null(package.Manifest.DefaultProviderIds);
+
+        PluginManifest ProviderManifest(Action<PluginManifest>? mutate = null)
+        {
+            var manifest = ValidManifest();
+            manifest.Kind = PluginKinds.Provider;
+            manifest.Hooks.Clear();
+            manifest.Permissions.Clear();
+            mutate?.Invoke(manifest);
+            return manifest;
+        }
+
+        var valid = PluginPackageReader.ValidateManifest(ProviderManifest());
+        Assert.Equal(PluginKinds.Provider, valid.Kind);
+
+        Assert.Throws<PluginPackageException>(() =>
+            PluginPackageReader.ValidateManifest(ProviderManifest(m => m.Hooks.Add(PluginHooks.OutgoingRequest))));
+        Assert.Throws<PluginPackageException>(() =>
+            PluginPackageReader.ValidateManifest(ProviderManifest(m => m.Permissions.Add(PluginPermissions.RequestHeadersRead))));
+        Assert.Throws<PluginPackageException>(() =>
+            PluginPackageReader.ValidateManifest(ProviderManifest(m => m.DefaultProviderIds = new List<string> { "opencode-go" })));
+        Assert.Throws<PluginPackageException>(() =>
+            PluginPackageReader.ValidateManifest(ProviderManifest(m => m.Kind = "catalog")));
+
+        var transform = ValidManifest();
+        transform.Kind = string.Empty;
+        Assert.Equal(PluginKinds.Transform, PluginPackageReader.ValidateManifest(transform).Kind);
+    }
+
+    [Fact]
     public void Component_header_must_be_a_component_not_a_core_module()
     {
         Assert.Throws<PluginPackageException>(() => PluginPackageReader.ValidateComponentHeader(Array.Empty<byte>()));

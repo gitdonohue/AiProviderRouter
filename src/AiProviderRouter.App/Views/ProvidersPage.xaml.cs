@@ -34,7 +34,7 @@ public sealed partial class ProvidersPage : Page
             ActiveStatePill.Visibility = Visibility.Collapsed;
             ActiveNameText.Text = "No provider configured";
             ActiveUrlText.Text = "Add a provider to start routing /v1/...";
-            ActiveDescriptionText.Text = "OpenCode Go is available as a preset, or add any OpenAI-compatible upstream.";
+            ActiveDescriptionText.Text = "OpenCode Go is available as a preset, or add another upstream or plugin-provided provider.";
             ActiveKeyModeText.Text = "No upstream configured";
             ActiveKeyIcon.Glyph = "\uE946";
         }
@@ -45,20 +45,14 @@ public sealed partial class ProvidersPage : Page
             ActiveNameText.Text = active.Name;
             ActiveUrlText.Text = active.BaseUrl;
             ActiveDescriptionText.Text = string.IsNullOrWhiteSpace(active.Description)
-                ? "Custom OpenAI-compatible upstream."
+                ? "Custom endpoint."
                 : active.Description;
-            if (active.UseStoredApiKey)
-            {
-                ActiveKeyModeText.Text = string.IsNullOrEmpty(active.ProtectedApiKey)
+            ActiveKeyModeText.Text = active.UseStoredApiKey
+                ? (string.IsNullOrEmpty(active.ProtectedApiKey)
                     ? "Router-stored API key · no key stored yet (calls will return 503)"
-                    : "Router-stored API key replaces the client's Authorization header";
-                ActiveKeyIcon.Glyph = "\uE72E";
-            }
-            else
-            {
-                ActiveKeyModeText.Text = "Forwarding each client's Authorization header";
-                ActiveKeyIcon.Glyph = "\uE72A";
-            }
+                    : $"Router-stored API key is sent in {active.ApiKeyHeader}")
+                : "Forwarding each client's credentials";
+            ActiveKeyIcon.Glyph = active.UseStoredApiKey ? "\uE72E" : "\uE72A";
         }
 
         ActiveEndpointText.Text = Services.CurrentEndpointUrl;
@@ -88,7 +82,7 @@ public sealed partial class ProvidersPage : Page
         });
         panel.Children.Add(new TextBlock
         {
-            Text = "Calls to /v1/... return HTTP 503 until you add one. Use Add provider above to pick the OpenCode Go preset or configure any OpenAI-compatible upstream.",
+            Text = "Calls to /v1/... return HTTP 503 until you add one. Use Add provider above to pick a preset, a plugin-provided provider, or configure another upstream.",
             FontSize = 13,
             Foreground = ThemeHelper.GetBrush("SecondaryTextBrush"),
             TextWrapping = TextWrapping.Wrap,
@@ -438,6 +432,19 @@ public sealed partial class ProvidersPage : Page
     private async Task ShowProviderDialogAsync(ProviderProfile? existing)
     {
         var isEdit = existing is not null;
+        var availablePresets = new List<ProviderPreset>(ProviderPresets.All);
+        if (!isEdit)
+        {
+            try
+            {
+                availablePresets = BuildPresetList(await Services.Plugins.GetProviderPresetsAsync());
+            }
+            catch (Exception ex)
+            {
+                AppLog.Write("Loading provider plugin presets failed.", ex);
+            }
+        }
+
         var dialog = new ContentDialog
         {
             XamlRoot = XamlRoot,
@@ -465,19 +472,21 @@ public sealed partial class ProvidersPage : Page
         var urlHint = new TextBlock
         {
             Style = (Style)Application.Current.Resources["SectionSubtitleStyle"],
-            Text = "OpenAI-compatible base URL. Requests to /v1/... on the local endpoint are forwarded underneath it.",
+            Text = "Base URL for the upstream API. Requests to /v1/... on the local endpoint are forwarded underneath it.",
         };
 
+        ProviderPreset selectedPreset = availablePresets[^1]; // Custom
         if (!isEdit)
         {
+            var presetList = availablePresets;
             var presetBox = new ComboBox
             {
                 Header = "Start from a preset",
                 HorizontalAlignment = HorizontalAlignment.Stretch,
-                ItemsSource = ProviderPresets.All,
+                ItemsSource = presetList,
                 DisplayMemberPath = "Name",
             };
-            presetBox.SelectedIndex = ProviderPresets.All.Count - 1; // Custom
+            presetBox.SelectedIndex = presetList.Count - 1; // Custom
             presetBox.SelectionChanged += (_, _) =>
             {
                 if (presetBox.SelectedItem is not ProviderPreset preset)
@@ -485,6 +494,7 @@ public sealed partial class ProvidersPage : Page
                     return;
                 }
 
+                selectedPreset = preset;
                 description = preset.Description;
                 if (!string.IsNullOrEmpty(preset.BaseUrl))
                 {
@@ -494,12 +504,12 @@ public sealed partial class ProvidersPage : Page
                 else
                 {
                     // Leaving a preset for "Custom": clear fields that still hold preset values.
-                    if (ProviderPresets.All.Any(p => p.Name.Equals(nameBox.Text, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(p.BaseUrl)))
+                    if (presetList.Any(p => p.Name.Equals(nameBox.Text, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(p.BaseUrl)))
                     {
                         nameBox.Text = string.Empty;
                     }
 
-                    if (ProviderPresets.All.Any(p => p.BaseUrl.Equals(urlBox.Text, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(p.BaseUrl)))
+                    if (presetList.Any(p => p.BaseUrl.Equals(urlBox.Text, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(p.BaseUrl)))
                     {
                         urlBox.Text = string.Empty;
                     }
@@ -523,7 +533,7 @@ public sealed partial class ProvidersPage : Page
         var storedHint = new TextBlock
         {
             Style = (Style)Application.Current.Resources["SectionSubtitleStyle"],
-            Text = "Off: forward the Authorization header each client sends (Visual Studio already holds your OpenCode key). On: replace it with the key below.",
+            Text = "Off: forward the provider's authentication headers from each client. On: send the key below using this provider's authentication header.",
         };
 
         var keyBox = new PasswordBox
@@ -650,9 +660,14 @@ public sealed partial class ProvidersPage : Page
                     Id = id,
                     Name = name,
                     BaseUrl = normalizedUrl,
-                    Description = string.IsNullOrWhiteSpace(description) ? "Custom OpenAI-compatible endpoint." : description,
+                    Description = string.IsNullOrWhiteSpace(description) ? "Custom endpoint." : description,
                     UseStoredApiKey = useStored,
                     ProtectedApiKey = protectedKey,
+                    ApiKeyHeader = existing?.ApiKeyHeader ?? selectedPreset.ApiKeyHeader,
+                    ApiKeyPrefix = existing?.ApiKeyPrefix ?? selectedPreset.ApiKeyPrefix,
+                    DefaultHeaders = existing is not null
+                        ? existing.DefaultHeaders.Select(header => header with { }).ToList()
+                        : selectedPreset.DefaultHeaders.Select(header => header with { }).ToList(),
                 };
                 return null;
             }
@@ -699,6 +714,32 @@ public sealed partial class ProvidersPage : Page
         {
             await ShowErrorAsync("Could not save provider", ex.Message);
         }
+    }
+
+    private static List<ProviderPreset> BuildPresetList(IReadOnlyList<ProviderPreset> pluginPresets)
+    {
+        var result = new List<ProviderPreset>();
+        var custom = ProviderPresets.All.Last();
+        foreach (var preset in ProviderPresets.All.Where(p => !ReferenceEquals(p, custom)))
+        {
+            result.Add(preset);
+        }
+
+        foreach (var preset in pluginPresets)
+        {
+            if (result.Any(existing =>
+                    existing.Key.Equals(preset.Key, StringComparison.OrdinalIgnoreCase) ||
+                    existing.Name.Equals(preset.Name, StringComparison.OrdinalIgnoreCase) ||
+                    (!string.IsNullOrEmpty(existing.BaseUrl) && existing.BaseUrl.Equals(preset.BaseUrl, StringComparison.OrdinalIgnoreCase))))
+            {
+                continue;
+            }
+
+            result.Add(preset);
+        }
+
+        result.Add(custom);
+        return result;
     }
 
     private async Task ShowErrorAsync(string title, string message)

@@ -200,6 +200,9 @@ public static class PluginPackageReader
         manifest.Description = (manifest.Description ?? string.Empty).Trim();
         manifest.ApiVersion = (manifest.ApiVersion ?? string.Empty).Trim();
         manifest.Component = (manifest.Component ?? string.Empty).Trim();
+        manifest.Kind = string.IsNullOrWhiteSpace(manifest.Kind)
+            ? PluginKinds.Transform
+            : manifest.Kind.Trim().ToLowerInvariant();
         manifest.Publisher = (manifest.Publisher ?? string.Empty).Trim();
         manifest.Homepage = (manifest.Homepage ?? string.Empty).Trim();
         manifest.Hooks = manifest.Hooks?.Select(h => (h ?? string.Empty).Trim().ToLowerInvariant()).ToList() ?? new List<string>();
@@ -231,9 +234,35 @@ public static class PluginPackageReader
             throw new PluginPackageException($"Plugin targets API '{manifest.ApiVersion}', but this router supports '{PluginContract.ApiVersion}'.");
         }
 
+        if (manifest.Kind is not (PluginKinds.Transform or PluginKinds.Provider))
+        {
+            throw new PluginPackageException($"Unsupported plugin kind '{manifest.Kind}'; use 'transform' or 'provider'.");
+        }
+
         if (manifest.Component.Length > 128 || !ComponentFilePattern.IsMatch(manifest.Component))
         {
             throw new PluginPackageException("Component must be a plain .wasm file name in the package root.");
+        }
+
+        if (manifest.Kind == PluginKinds.Provider)
+        {
+            if (manifest.Hooks.Count > 0)
+            {
+                throw new PluginPackageException("Provider-catalog plugins cannot declare request/response hooks.");
+            }
+
+            if (manifest.Permissions.Count > 0)
+            {
+                throw new PluginPackageException("Provider-catalog plugins cannot declare request/response permissions.");
+            }
+
+            if (manifest.DefaultProviderIds is not null)
+            {
+                throw new PluginPackageException("Provider-catalog plugins supply Add Provider presets for all providers and must not declare defaultProviderIds.");
+            }
+
+            ValidateSettings(manifest);
+            return manifest;
         }
 
         if (manifest.Description.Length > 1000)
