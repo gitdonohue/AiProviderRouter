@@ -30,7 +30,7 @@
                         <StackPanel Spacing="3" VerticalAlignment="Center">
                             <TextBlock Text="Listen port" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource PrimaryTextBrush}" />
                             <TextBlock
-                                Text="Changing the port while the router is running restarts it. If you already pointed Visual Studio at the router, re-apply the URL on the Visual Studio setup page."
+                                Text="Changing the port while the router is running restarts it. If a client such as Visual Studio already points at the router, update its base URL to the new port."
                                 Style="{StaticResource SectionSubtitleStyle}"
                                 MaxWidth="600"
                                 HorizontalAlignment="Left" />

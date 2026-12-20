@@ -1,5 +1,4 @@
 using AiProviderRouter.Core.Configuration;
-using AiProviderRouter.Core.Integration;
 using AiProviderRouter.Core.Metrics;
 using AiProviderRouter.Core.Proxy;
 
@@ -17,14 +16,12 @@ public sealed class AppServices : IAsyncDisposable
         Settings = new SettingsStore(DataDirectory);
         Metrics = new MetricsStore(DataDirectory);
         Router = new RouterEngine(Settings, Metrics);
-        VsIntegration = new VsConfigIntegrationService(DataDirectory);
     }
 
     public string DataDirectory { get; }
     public SettingsStore Settings { get; }
     public MetricsStore Metrics { get; }
     public RouterEngine Router { get; }
-    public VsConfigIntegrationService VsIntegration { get; }
     public TrayIcon? Tray { get; private set; }
 
     public string CurrentEndpointUrl

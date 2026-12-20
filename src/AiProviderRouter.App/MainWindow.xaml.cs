@@ -148,7 +148,6 @@ public sealed partial class MainWindow : Window
         "dashboard" => App.Current.MainWindow?.DashboardItem,
         "providers" => App.Current.MainWindow?.ProvidersItem,
         "activity" => App.Current.MainWindow?.ActivityItem,
-        "setup" => App.Current.MainWindow?.SetupItem,
         "settings" => App.Current.MainWindow?.SettingsItem,
         _ => null,
     };
@@ -157,7 +156,6 @@ public sealed partial class MainWindow : Window
     {
         "providers" => typeof(ProvidersPage),
         "activity" => typeof(ActivityPage),
-        "setup" => typeof(SetupPage),
         "settings" => typeof(SettingsPage),
         _ => typeof(DashboardPage),
     };

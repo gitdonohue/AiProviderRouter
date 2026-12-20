@@ -23,13 +23,10 @@ AiProvider Router injects a **stable per-conversation** `x-opencode-session` (an
 - **Fixes `400 MissingSessionID`** — derives `ses_<32 hex>` from the first user message, so it stays stable across turns even when system prompts change; also understands `prompt_cache_key`, `session_id` / `conversation_id` / `thread_id`, `metadata.*`, and Responses API `previous_response_id` chains. An existing `x-opencode-session` from the client is always preserved.
 - **Honest `User-Agent`** — replaces generic SDK user agents with a configurable value (`AiProviderRouter/1.0 (Visual Studio Copilot)` by default), as OpenCode Go asks clients to identify themselves.
 - **Multiple providers, one endpoint** — manage provider profiles (OpenCode Go built in, plus presets for OpenCode pay-as-you-go, OpenAI, OpenRouter, Ollama and custom URLs). Switch the active route with one click; every provider also gets a dedicated prefix `/p/{provider-id}/v1/...`.
-- **API key flexibility** — forward the key each client sends (default; Visual Studio already holds your OpenCode key) or store a per-provider key encrypted with Windows DPAPI that replaces the client's `Authorization` header.
-- **Visual Studio 2026 setup helper** — detects `ConfiguredBringYourOwnModel_v2.json`, backs it up, repoints OpenCode Go `CustomURL` entries to the router, and can restore the original upstream URLs. Unrelated providers are left untouched.
+- **API key flexibility** - forward the key each client sends (default; Visual Studio already holds your OpenCode key) or store a per-provider key encrypted with Windows DPAPI that replaces the client's `Authorization` header.
 - **Tray icon** — closing the window hides it to the notification area; the router keeps serving. Tray menu: Open, Start/Stop router, Copy endpoint URL, Open data folder, Exit. Double-click reopens; launching the `.exe` again brings the running instance to the front.
 - **Observability** — live dashboard (requests, success rate, average latency and first-token latency, prompt/completion/cached tokens, sessions routed, 30-minute request-volume chart, top models, recent requests) and an Activity log with filters, request details and CSV export.
 - **Streaming aware** — SSE bytes are relayed and flushed chunk-by-chunk while the router watches events for usage. Optionally adds `stream_options.include_usage=true` to streaming Chat Completions requests (on by default) so token counts are reported.
-
-![Visual Studio setup](docs/screenshots/visual-studio-setup.png)
 
 ## Requirements
 
@@ -60,33 +57,14 @@ dotnet publish src/AiProviderRouter.App/AiProviderRouter.App.csproj -c Release -
 
 ## Connect Visual Studio 2026 Copilot
 
-### Automatic setup (recommended)
-
 1. Start AiProvider Router and keep it running. The sidebar shows **Router running** on `http://127.0.0.1:8787/v1`.
-2. Close Visual Studio 2026 (so it doesn't overwrite its configuration file on exit).
-3. Open **Visual Studio setup** in the sidebar.
-4. If your OpenCode Go Custom Endpoint entry is listed, click **Point VS 2026 at this router** and confirm.
-   - The original file is backed up under `%LOCALAPPDATA%\AiProviderRouter\backups\`.
-   - Only OpenCode Go URLs are rewritten to `http://127.0.0.1:8787/v1`; other providers in the file are untouched.
-   - **Restore original URLs** puts the upstream OpenCode Go URLs back (also with a safety backup).
-5. Start Visual Studio, open Copilot Chat, pick your OpenCode Go model, and chat. Traffic appears on the Dashboard/Activity pages.
-
-The helper reads:
-
-```
-%LOCALAPPDATA%\Microsoft\VisualStudio\Copilot\BringYourOwnModel\ConfiguredBringYourOwnModel_v2.json
-```
-
-If Visual Studio changes this file format in a future version, use the manual steps below — the router itself doesn't depend on the file.
-
-### Manual setup
-
-1. Copilot Chat → model picker → **Manage models → Add model provider → Custom Endpoint**.
-2. Endpoint URL: `http://127.0.0.1:8787/v1` (copy it from the app).
-3. API key: your OpenCode Go key (`oc_sk_...`). API format: **OpenAI-compatible Completions** (Responses also works).
-   - By default the router forwards the `Authorization` header Visual Studio sends. Leave "router-stored API key" off unless you want the router to substitute its own key (then Visual Studio's key can be any non-empty placeholder).
-4. Add/select a model (for example `deepseek-v4.1-flash`), choose it in the model picker, and start an Agent chat.
-5. Keep the router running — closing its window hides it to the tray and does not stop the endpoint.
+2. In Visual Studio 2026, open Copilot Chat → model picker → **Manage models → Add model provider → Custom Endpoint**.
+3. Name it (for example `OpenCode Go (Router)`), set the endpoint URL to `http://127.0.0.1:8787/v1` (use **Copy endpoint** on the Dashboard or Providers page), and pick **OpenAI-compatible Completions** as the API format (Responses also works).
+4. API key: paste your OpenCode Go key (`oc_sk_...`).
+   - By default the router forwards the `Authorization` header Visual Studio sends. Leave router-stored API key off unless you want the router to substitute its own key (then Visual Studio's key can be any non-empty placeholder).
+   - If you previously configured OpenCode Go directly against `https://opencode.ai/inference/go/openai/v1`, edit that custom provider and change its URL to the local endpoint.
+5. Add/select a model (for example `deepseek-v4.1-flash`), choose it in the model picker, and start an Agent chat. Traffic appears on the Dashboard/Activity pages.
+6. Keep the router running - closing its window hides it to the tray and does not stop the endpoint.
 
 ![Providers](docs/screenshots/providers.png)
 
@@ -172,7 +150,7 @@ Prompt and completion **content is never stored or logged**. Metrics are persist
 
 ## Settings
 
-- **Listen port** — 1024–65535; saving while running restarts Kestrel on the new port (if you already applied the VS config, re-apply on the Visual Studio setup page).
+- **Listen port** - 1024-65535; saving while running restarts Kestrel on the new port. If a client such as Visual Studio already points at the router, update its base URL to the new port.
 - **Start router when the app launches** — default on.
 - **Inject x-opencode-session**, **Override User-Agent** + value, **Request token usage on streaming calls** — applied live to subsequent requests.
 - **Provider profiles** — add/edit/delete, activate, choose key mode. Built-in OpenCode Go cannot be deleted. The OpenCode Go preset fills the right URL; custom providers accept any OpenAI-compatible base URL.
@@ -187,10 +165,6 @@ Everything lives in `%LOCALAPPDATA%\AiProviderRouter` (override the folder with 
 | `settings.json` | Port, provider profiles, header injection and startup settings. Protected keys are DPAPI blobs. Corrupt files are backed up as `settings.json.corrupt-*.json` and defaults are restored. |
 | `metrics.json` | Aggregates, per-minute buckets (24 h retention), per-model stats, session ids and latest 500 request records. |
 | `logs/app.log` | App-level diagnostics (startup/tray/UI failures). |
-| `backups/` | Timestamped copies of Visual Studio's BYOM config taken before applying/restoring. |
-| `vs-integration.json` | Manifest of URLs the router replaced so **Restore original URLs** can put them back. Removed after a successful restore. |
-
-`AIPROVIDERROUTER_VS_CONFIG` overrides the Visual Studio config path used by the setup helper (useful for testing against a copy).
 
 ## Architecture
 
@@ -203,17 +177,16 @@ src/
     Proxy/                          RouterRequestHandler, StreamUsageInjector, UsageParser,
                                     RouterServer (Kestrel), RouterEngine (lifecycle)
     Metrics/                        MetricsStore, MetricsSnapshot
-    Integration/                    VsConfigIntegrationService
   AiProviderRouter.App/             Unpackaged WinUI 3 app (net11.0-windows10.0.19041.0, x64)
     App.xaml(.cs)                   Theming, single-instance mutex, tray wiring, clean exit
     MainWindow.xaml(.cs)            Custom title bar, NavigationView, sidebar status, toast
-    Views/                          Dashboard, Providers, Activity, Setup, Settings pages
+    Views/                          Dashboard, Providers, Activity, Settings pages
     Controls/MiniBarChart.cs        Shape-based request-volume chart (no chart library)
     Services/                       AppServices, TrayIcon (Win32 Shell_NotifyIcon), clipboard,
                                     auto-start, app log
     ViewModels/, UiHelpers.cs       Row view models, formatting, theme brush lookup
 tests/
-  AiProviderRouter.Tests/           xUnit tests (51 tests)
+  AiProviderRouter.Tests/           xUnit tests (46 tests)
 tools/generate-icons.ps1            Generates AppIcon.ico / AppIconStopped.ico / AppIcon.png
 ```
 
@@ -230,7 +203,7 @@ Coverage highlights:
 - Session resolution: existing header precedence, stable first-user-message fingerprint across turns/system changes, content arrays, Responses string/array input, body keys, `previous_response_id` affinity, exemptions, empty/invalid bodies.
 - Stream/usage parsing: `stream_options.include_usage` injection rules, split/CRLF/multiline SSE events, Chat Completions / Responses / Anthropic usage extraction, cached tokens.
 - Live proxy integration tests with a real Kestrel mock upstream and a real `RouterServer`: header forwarding/override, streaming pass-through, usage capture, error status/body pass-through, unreachable upstream 502, stored key override, path-pinned providers, missing stored key 503, Responses chaining, live setting changes, exempt models listing.
-- Metrics aggregation/persistence/clear, settings validation/normalization/corrupt recovery, DPAPI round-trip, Visual Studio config apply/idempotency/port-move/restore and unrelated-provider safety, engine start/stop/restart/port conflict.
+- Metrics aggregation/persistence/clear, settings validation/normalization/corrupt recovery, DPAPI round-trip, engine start/stop/restart/port conflict.
 
 Manual smoke test against the real OpenCode Go endpoint (through the running app):
 
@@ -250,6 +223,5 @@ Invoke-WebRequest http://127.0.0.1:8787/v1/chat/completions -Method Post -Conten
 - OpenCode Go's free-tier chat models are only available inside OpenCode; this router targets paid/Go models per OpenCode's harness docs.
 - Token counts depend on what upstream reports. Chat Completions streaming usage generally requires `stream_options.include_usage` (injected by default); some custom providers may not return usage.
 - `previous_response_id` session affinity is kept in memory (up to 2,000 response ids) and resets when the router restarts; stateless conversations still derive the same deterministic session from their first user message.
-- Visual Studio's BYOM config schema is owned by Visual Studio. The helper targets the VS 2026 18.12 `ConfiguredBringYourOwnModel_v2.json` layout; if a future VS version changes it, configure the Custom Endpoint manually with `http://127.0.0.1:<port>/v1`.
-- Visual Studio's BYOM capabilities (tools, reasoning effort, vision, context limits) depend on both VS and the upstream model; the router forwards bodies and streaming responses unchanged.
+- Visual Studio's BYOM capabilities (tools, reasoning effort, vision, context limits) depend on both VS and the upstream model; the router forwards bodies and streaming responses unchanged. Configure the Custom Endpoint with `http://127.0.0.1:<port>/v1`.
 - The app is unpackaged (`WindowsPackageType=None`) and built for x64.
